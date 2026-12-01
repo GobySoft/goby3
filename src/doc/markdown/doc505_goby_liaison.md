@@ -176,6 +176,28 @@ pb_map_config {
 }
 ```
 
+An action whose `value` uses `$(POINTS)` sends a route built on the map: right-click and choose Add to route for each point (Undo point and Clear route are beside the buttons), and the route is drawn with numbered points. Each point is written with the `publish`'s `point`, which may use `$(LAT)`, `$(LON)`, `$(XPOS)`, `$(YPOS)` and `$(INDEX)` (from 1), and the points are joined by `point_separator` (a space by default). The route is kept after sending. For example, a `Route`, and the same points as a MOOS-style `x,y:x,y` list:
+
+```
+pb_map_config {
+  action {
+    label: "Send route"
+    publish {
+      group: "helm::route"
+      type: "goby.middleware.protobuf.Route"
+      value: "name: \"survey\" $(POINTS)"
+      point: "point { name: \"wp$(INDEX)\" location { lat: $(LAT) lon: $(LON) } }"
+    }
+    publish {
+      group: "helm::points"
+      type: "goby.middleware.protobuf.Waypoint"
+      value: "name: \"$(POINTS)\" location { lat: 0 lon: 0 }"
+      point: "$(XPOS),$(YPOS)" point_separator: ":"
+    }
+  }
+}
+```
+
 Each action is checked when `goby_liaison` starts, by making its messages from example values; one that cannot (an unloaded type, a field the type does not have, a value its place does not provide) is reported above the map and left out.
 
 Each source's `layer` is an entry in the layer control that shows and hides its vehicles, their tracks and ellipses. Symbols follow the type: an arrow for vehicles (a dot without a heading), a hull for ships, a ring for buoys and moorings, and a diamond for targets. `style` rules change the colour or symbol of the vehicles they match, or hide them. Problems with a source, such as a type that is not loaded or a path the message does not have, are shown above the map.
@@ -198,7 +220,7 @@ Add ENC uploads an S-57 electronic navigational chart: a cell's `.000` file, or 
 		+ only_if: `path` and `regex` (matching the whole text of the field); messages failing one are ignored. `pass_if_absent` lets through messages without the field.
 		+ layer: Layer control entry for this source's vehicles. Defaults to Vehicles.
 		+ default_type: Type when the message does not give one.
-	- action: Buttons (`where: BUTTON`) and right-click menu entries (MAP_MENU, ENTITY_MENU) with a `label`, publishing each `publish` (`group`, `type`, and `value` in TextFormat) in order; `confirm` asks first.
+	- action: Buttons (`where: BUTTON`) and right-click menu entries (MAP_MENU, ENTITY_MENU) with a `label`, publishing each `publish` (`group`, `type`, and `value` in TextFormat) in order; `confirm` asks first. A `value` using `$(POINTS)` takes the route, each point written with `point` and joined by `point_separator`.
 	- feature: Features to draw from the start, as if published (`goby.middleware.protobuf.map.Feature`).
 	- feature_group_regex: Groups carrying `Feature`. Defaults to `goby::middleware::map::feature`.
 	- grid: `spacing` and `extent` in metres (default 100 and 1000), `layer` (Grid) and `style`. Needs `app.geodesy`.

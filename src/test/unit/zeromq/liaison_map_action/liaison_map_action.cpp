@@ -73,11 +73,11 @@ BOOST_AUTO_TEST_CASE(substitute)
     BOOST_CHECK_THROW(MapAction::substitute("$(XPOS)cfg", values), std::runtime_error);
 }
 
-// What each kind of action may use: a button only the time and platform, the map's menu the
-// point clicked, a vehicle's menu also the vehicle's name.
+// What each kind of action may use: a button only the time, the platform and the route, the
+// map's menu the point clicked, a vehicle's menu also the vehicle's name.
 BOOST_AUTO_TEST_CASE(values_for)
 {
-    const std::set<std::string> button{"TIME", "PLATFORM"};
+    const std::set<std::string> button{"TIME", "PLATFORM", "POINTS"};
     BOOST_CHECK(MapAction::values_for(Action::BUTTON) == button);
     BOOST_CHECK(MapAction::values_for(Action::MAP_MENU).count("XPOS"));
     BOOST_CHECK(!MapAction::values_for(Action::MAP_MENU).count("NAME"));
@@ -155,4 +155,54 @@ BOOST_AUTO_TEST_CASE(outbox)
     outbox.disable(1);
     BOOST_CHECK(outbox.disabled().count(1));
     BOOST_CHECK(!outbox.disabled().count(0));
+}
+
+// The route built on the map fills $(POINTS), each point written with the publish's point
+// template (with $(INDEX) from 1) and joined by point_separator: here a Route of waypoints, and
+// a MOOS-style string of x,y pairs.
+BOOST_AUTO_TEST_CASE(route)
+{
+    MapAction send(action(R"cfg(label: "Send route" publish {
+        group: "helm::route" type: "goby.middleware.protobuf.Route"
+        value: "name: \"survey\" $(POINTS)"
+        point: "point { name: \"wp$(INDEX)\" location { lat: $(LAT) lon: $(LON) } }" })cfg"),
+                   false);
+    BOOST_CHECK(MapAction::uses_route(send.cfg()));
+    const std::vector<goby::apps::zeromq::ActionValues> points{{{"LAT", "41.5"}, {"LON", "-70.7"}},
+                                                               {{"LAT", "41.6"}, {"LON", "-70.8"}}};
+    auto publications = send.fill({{"TIME", "0"}, {"PLATFORM", "topside"}}, points);
+    const auto& route =
+        dynamic_cast<const goby::middleware::protobuf::Route&>(*publications.at(0).message);
+    BOOST_CHECK_EQUAL(route.name(), "survey");
+    BOOST_REQUIRE_EQUAL(route.point_size(), 2);
+    BOOST_CHECK_EQUAL(route.point(1).name(), "wp2");
+    BOOST_CHECK_CLOSE(route.point(1).location().lon(), -70.8, 1e-9);
+
+    MapAction seglist(action(R"cfg(label: "Send seglist" publish {
+        group: "helm::update" type: "goby.middleware.protobuf.Waypoint"
+        value: "name: \"points=$(POINTS)\" location { lat: 0 lon: 0 }"
+        point: "$(XPOS),$(YPOS)" point_separator: ":" })cfg"),
+                      true);
+    publications =
+        seglist.fill({{"TIME", "0"}, {"PLATFORM", "topside"}},
+                     {{{"XPOS", "10"}, {"YPOS", "20"}}, {{"XPOS", "-5"}, {"YPOS", "7.5"}}});
+    BOOST_CHECK_EQUAL(
+        dynamic_cast<const goby::middleware::protobuf::Waypoint&>(*publications.at(0).message)
+            .name(),
+        "points=10,20:-5,7.5");
+
+    // an action without $(POINTS) does not use the route
+    BOOST_CHECK(!MapAction::uses_route(action(R"cfg(label: "a" publish { group: "g"
+        type: "goby.middleware.protobuf.LatLonPoint" value: "lat: 0 lon: 0" })cfg")));
+
+    const std::string route_type = R"cfg(type: "goby.middleware.protobuf.Route" group: "g" )cfg";
+    rejects(R"cfg(label: "a" publish { )cfg" + route_type + R"cfg(value: "$(POINTS)" })cfg", true,
+            "has no point");
+    rejects(
+        R"cfg(label: "a" publish { )cfg" + route_type +
+            R"cfg(value: "$(POINTS)" point: "point { name: \"$(NAME)\" location { lat: 0 lon: 0 } }" })cfg",
+        true, "$(NAME), which a route point does not have");
+    rejects(R"cfg(label: "a" publish { )cfg" + route_type +
+                R"cfg(value: "$(POINTS)" point: "point { location { lat: $(XPOS) lon: 0 } }" })cfg",
+            false, "needs app.geodesy");
 }

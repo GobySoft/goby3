@@ -56,7 +56,7 @@ class ParseErrors : public google::protobuf::io::ErrorCollector
 
 std::set<std::string> goby::apps::zeromq::MapAction::values_for(Config::Where where)
 {
-    std::set<std::string> values{"TIME", "PLATFORM"};
+    std::set<std::string> values{"TIME", "PLATFORM", "POINTS"};
     switch (where)
     {
         case Config::BUTTON: break;
@@ -85,37 +85,55 @@ std::string goby::apps::zeromq::MapAction::substitute(const std::string& text,
     return out;
 }
 
+bool goby::apps::zeromq::MapAction::uses_route(const Config& cfg)
+{
+    for (const auto& publish : cfg.publish())
+        if (publish.value().find("$(POINTS)") != std::string::npos)
+            return true;
+    return false;
+}
+
 goby::apps::zeromq::MapAction::MapAction(const Config& cfg, bool has_datum) : cfg_(cfg)
 {
     const auto allowed = values_for(cfg_.where());
+    const std::set<std::string> allowed_in_point{"LAT",   "LON",      "XPOS", "YPOS",
+                                                 "INDEX", "PLATFORM", "TIME"};
     ActionValues examples;
     for (const auto& name : allowed) examples[name] = "0";
     examples["PLATFORM"] = "platform";
     examples["NAME"] = "vehicle";
+    const std::vector<ActionValues> example_points(
+        2, {{"LAT", "0"}, {"LON", "0"}, {"XPOS", "0"}, {"YPOS", "0"}});
 
-    for (const auto& publish : cfg_.publish())
+    auto check =
+        [&](const std::string& text, const std::set<std::string>& names, const std::string& place)
     {
-        for (std::sregex_iterator
-                 it(publish.value().begin(), publish.value().end(), value_pattern()),
-             end;
-             it != end; ++it)
+        for (std::sregex_iterator it(text.begin(), text.end(), value_pattern()), end; it != end;
+             ++it)
         {
             const auto name = (*it)[1].str();
-            if (!allowed.count(name))
+            if (!names.count(name))
                 throw std::runtime_error("action \"" + cfg_.label() + "\" uses $(" + name +
-                                         "), which a " + Config::Where_Name(cfg_.where()) +
-                                         " action does not have");
+                                         "), which " + place + " does not have");
             if ((name == "XPOS" || name == "YPOS") && !has_datum)
                 throw std::runtime_error("action \"" + cfg_.label() + "\" uses $(" + name +
                                          "), which needs app.geodesy");
         }
+    };
+    for (const auto& publish : cfg_.publish())
+    {
+        check(publish.value(), allowed, "a " + Config::Where_Name(cfg_.where()) + " action");
+        check(publish.point(), allowed_in_point, "a route point");
+        if (publish.value().find("$(POINTS)") != std::string::npos && !publish.has_point())
+            throw std::runtime_error("action \"" + cfg_.label() +
+                                     "\" uses $(POINTS) but has no point to write each with");
     }
     if (cfg_.publish_size() == 0)
         throw std::runtime_error("action \"" + cfg_.label() + "\" publishes nothing");
 
     try
     {
-        fill(examples);
+        fill(examples, example_points);
     }
     catch (const std::exception& e)
     {
@@ -124,11 +142,27 @@ goby::apps::zeromq::MapAction::MapAction(const Config& cfg, bool has_datum) : cf
 }
 
 std::vector<goby::apps::zeromq::MapAction::Publication>
-goby::apps::zeromq::MapAction::fill(const ActionValues& values) const
+goby::apps::zeromq::MapAction::fill(const ActionValues& values,
+                                    const std::vector<ActionValues>& points) const
 {
     std::vector<Publication> publications;
     for (const auto& publish : cfg_.publish())
     {
+        auto publish_values = values;
+        if (publish.has_point())
+        {
+            std::string route;
+            for (std::size_t i = 0; i < points.size(); ++i)
+            {
+                auto point_values = values;
+                for (const auto& [name, value] : points[i]) point_values[name] = value;
+                point_values["INDEX"] = std::to_string(i + 1);
+                route += (i ? publish.point_separator() : "") +
+                         substitute(publish.point(), point_values);
+            }
+            publish_values["POINTS"] = route;
+        }
+
         if (!dccl::DynamicProtobufManager::find_descriptor(publish.type()))
             throw std::runtime_error("type " + publish.type() +
                                      " is not loaded (load_shared_library or load_proto_file)");
@@ -138,7 +172,7 @@ goby::apps::zeromq::MapAction::fill(const ActionValues& values) const
         google::protobuf::TextFormat::Parser parser;
         ParseErrors errors;
         parser.RecordErrorsTo(&errors);
-        if (!parser.ParseFromString(substitute(publish.value(), values), message.get()))
+        if (!parser.ParseFromString(substitute(publish.value(), publish_values), message.get()))
             throw std::runtime_error(publish.type() + " " + errors.text);
         publications.push_back({publish.group(), message});
     }

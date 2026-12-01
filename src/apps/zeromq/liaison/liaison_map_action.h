@@ -73,8 +73,13 @@ class MapAction
     /// The values an action placed here may use
     static std::set<std::string> values_for(Config::Where where);
 
+    /// Whether the action publishes the route built on the map ($(POINTS))
+    static bool uses_route(const Config& cfg);
+
+    /// \param points the route, each point's LAT and LON (and XPOS, YPOS if there is a datum)
     /// \throw std::runtime_error if a message does not parse or a value is missing
-    std::vector<Publication> fill(const ActionValues& values) const;
+    std::vector<Publication> fill(const ActionValues& values,
+                                  const std::vector<ActionValues>& points = {}) const;
 
     /// Replaces each $(NAME) in text
     /// \throw std::runtime_error for a name values does not have
@@ -92,6 +97,8 @@ class MapOutbox
     {
         int action;
         ActionValues values;
+        // the route, for an action that uses $(POINTS)
+        std::vector<ActionValues> points;
     };
 
     void post(Request request);

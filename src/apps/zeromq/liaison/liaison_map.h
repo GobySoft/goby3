@@ -135,6 +135,8 @@ class LiaisonMap : public goby::zeromq::LiaisonContainer
     void handle_menu_action(int action, double lat, double lon, const std::string& name);
     void request_action(int action, ActionValues values);
     void send_action(int action, ActionValues values);
+    bool uses_route() const;
+    void change_route(std::optional<std::pair<double, double>> add, bool clear);
     std::string map_size_js() const;
     void create_vehicle_list(Wt::WContainerWidget* parent);
     std::string tile_layers_json() const;
@@ -225,6 +227,9 @@ class LiaisonMap : public goby::zeromq::LiaisonContainer
     Wt::JSignal<int, double, double, std::string> menu_action_;
     const std::shared_ptr<MapOutbox> outbox_;
     Wt::WText* action_status_{nullptr};
+    // the route built on the map for actions that use $(POINTS): this browser's own
+    std::vector<std::pair<double, double>> route_;
+    Wt::WText* route_status_{nullptr};
 };
 
 } // namespace zeromq
