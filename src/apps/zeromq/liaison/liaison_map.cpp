@@ -336,6 +336,16 @@ goby::apps::zeromq::LiaisonMap::LiaisonMap(const protobuf::LiaisonConfig& cfg)
 
 void goby::apps::zeromq::LiaisonMap::handle_fix(const VehicleFix& fix)
 {
+    // Leaflet throws on a NaN coordinate, which stops the page applying any later update
+    if (!std::isfinite(fix.lat) || !std::isfinite(fix.lon) || std::abs(fix.lat) > 90)
+    {
+        if (invalid_fix_warned_.insert(fix.name).second)
+            glog.is_warn() && glog << "Liaison Map: ignoring positions of " << fix.name
+                                   << " that are not a valid latitude and longitude (e.g. "
+                                   << fix.lat << ", " << fix.lon << ")" << std::endl;
+        return;
+    }
+
     auto& vehicle = vehicles_[fix.name];
     vehicle.fix = fix;
     vehicle.received = std::chrono::steady_clock::now();
@@ -366,6 +376,8 @@ void goby::apps::zeromq::LiaisonMap::focus()
     {
         // Leaflet measures its container only when created or on window resize,
         // either of which can happen while this tab is hidden
+        Wt::WApplication::instance()->doJavaScript("{var p=" + map_panel_->jsRef() +
+                                                   ";if(p&&p.gobySize)p.gobySize();}");
         run_map_js("m.invalidateSize();");
         update_map();
     }
@@ -380,19 +392,28 @@ void goby::apps::zeromq::LiaisonMap::unfocus()
 
 void goby::apps::zeromq::LiaisonMap::create_map()
 {
-    auto* panel = addNew<Wt::WContainerWidget>();
-    panel->setStyleClass("map-panel");
+    map_panel_ = addNew<Wt::WContainerWidget>();
+    map_panel_->setStyleClass("map-panel");
 
-    create_controls(panel);
+    create_controls(map_panel_);
 
-    map_ = panel->addNew<Wt::WLeafletMap>();
+    // the browser sets the frame's height; the map fills it
+    map_frame_ = map_panel_->addNew<Wt::WContainerWidget>();
+    map_frame_->setStyleClass("map-frame");
+    map_frame_->resize(Wt::WLength::Auto, Wt::WLength(map_cfg_.map_height()));
+    map_ = map_frame_->addNew<Wt::WLeafletMap>();
     map_->setStyleClass("liaison-map");
-    map_->resize(Wt::WLength::Auto, Wt::WLength(map_cfg_.map_height()));
+    map_->resize(Wt::WLength::Auto, Wt::WLength(100, Wt::LengthUnit::Percentage));
+
+    map_resize_handle_ = map_panel_->addNew<Wt::WContainerWidget>();
+    map_resize_handle_->setStyleClass("map-resize-handle");
+    map_resize_handle_->setToolTip("Drag to change the map's height");
 
     map_->panTo(Wt::WLeafletMap::Coordinate(map_cfg_.initial_lat(), map_cfg_.initial_lon()));
     map_->setZoomLevel(map_cfg_.initial_zoom());
 
-    create_vehicle_list(panel);
+    create_vehicle_list(map_panel_);
+    Wt::WApplication::instance()->doJavaScript(map_size_js());
 
     // tracks are drawn with Leaflet directly: WLeafletMap polylines cannot be extended or removed
     // each point carries the browser time it was received, from the age Liaison sends with it,
@@ -416,6 +437,61 @@ void goby::apps::zeromq::LiaisonMap::create_map()
                 user_drag_.createCall({}) + "});}" + enc_js();
 
     for (const auto& cell : enc::stored_cells(enc_dir_)) add_enc_cell(cell);
+}
+
+std::string goby::apps::zeromq::LiaisonMap::map_size_js() const
+{
+    // The height is kept by the browser, so dragging and resizing need no round trip. Expanded
+    // and full screen fit the map below the controls; the handle sets the height otherwise.
+    std::ostringstream js;
+    js << "(function(){var P=" << map_panel_->jsRef() << ",F=" << map_frame_->jsRef()
+       << ",H=" << map_resize_handle_->jsRef() << ",E=" << expand_button_->jsRef()
+       << ",S=" << fullscreen_button_->jsRef()
+       << ",key='goby-liaison-map-size',min=200,shown=false,st={height:" << map_cfg_.map_height()
+       << ",expanded:" << (map_cfg_.map_fill_window() ? "true" : "false") << "};"
+       << "try{var s=JSON.parse(localStorage.getItem(key))||{};"
+          "if(s.height>=min)st.height=s.height;"
+          "if(typeof s.expanded==='boolean')st.expanded=s.expanded;}catch(e){}"
+          "var save=function(){try{localStorage.setItem(key,JSON.stringify(st));}catch(e){}},"
+          "full=function(){return document.fullscreenElement===P;},"
+          "fit=function(){return Math.max(min,Math.floor(window.innerHeight-"
+          "(F.getBoundingClientRect().top-P.getBoundingClientRect().top)-H.offsetHeight-8));},"
+          "map=function(){var m="
+       << map_->mapJsRef()
+       << ";if(m)m.invalidateSize();},"
+          "set=function(h){st.height=Math.max(min,Math.round(h));st.expanded=false;save();"
+          "P.gobySize();};"
+          // fullscreen elements are position:fixed, so have no offsetParent either
+          "P.gobySize=function(){if(!P.offsetParent&&!full())return;"
+          "F.style.height=(full()||st.expanded?fit():st.height)+'px';map();"
+          "E.textContent=st.expanded?'Restore':'Expand';"
+          "E.title=st.expanded?'Return the map to the height it was dragged to':"
+          "'Fit the map to the window';E.disabled=full();"
+          "S.textContent=full()?'Exit full screen':'Full screen';"
+          // the tab can still be hidden when this first runs, and Wt scrolls to the top after
+          // switching tabs
+          "if(!shown){shown=true;if(st.expanded&&!full())setTimeout(function(){"
+          "P.scrollIntoView({block:'start'});},0);}};"
+          "H.tabIndex=0;H.setAttribute('role','separator');"
+          "H.setAttribute('aria-orientation','horizontal');"
+          "H.addEventListener('pointerdown',function(e){if(e.button!==0)return;"
+          "e.preventDefault();var y=e.clientY,h=F.offsetHeight;H.setPointerCapture(e.pointerId);"
+          "var move=function(e){F.style.height=Math.max(min,Math.round(h+e.clientY-y))+'px';"
+          "map();},up=function(){['pointermove','pointerup','pointercancel'].forEach("
+          "function(t,i){H.removeEventListener(t,i?up:move);});set(F.offsetHeight);};"
+          "H.addEventListener('pointermove',move);H.addEventListener('pointerup',up);"
+          "H.addEventListener('pointercancel',up);});"
+          "H.addEventListener('keydown',function(e){var d={ArrowUp:-40,ArrowDown:40}[e.key];"
+          "if(d){e.preventDefault();set(F.offsetHeight+d);}});"
+          "E.addEventListener('click',function(){st.expanded=!st.expanded;save();P.gobySize();"
+          "if(st.expanded)P.scrollIntoView({block:'start'});});"
+          "if(!document.fullscreenEnabled||!P.requestFullscreen)S.style.display='none';"
+          "S.addEventListener('click',function(){if(full())document.exitFullscreen();"
+          "else P.requestFullscreen().catch(function(){});});"
+          "document.addEventListener('fullscreenchange',P.gobySize);"
+          "window.addEventListener('resize',function(){if(st.expanded||full())P.gobySize();});"
+          "P.gobySize();})();";
+    return js.str();
 }
 
 std::string goby::apps::zeromq::LiaisonMap::enc_js() const
@@ -567,15 +643,24 @@ void goby::apps::zeromq::LiaisonMap::create_controls(Wt::WContainerWidget* paren
             }
         });
 
-    controls->addNew<Wt::WText>("Trail:");
-    auto* trail_slider = controls->addNew<Wt::WSlider>();
+    // handled in the browser, which keeps the height (see map_size_js)
+    expand_button_ = controls->addNew<Wt::WPushButton>("Expand");
+    expand_button_->addStyleClass("map-expand");
+    expand_button_->setToolTip("Fit the map to the window");
+    fullscreen_button_ = controls->addNew<Wt::WPushButton>("Full screen");
+    fullscreen_button_->addStyleClass("map-fullscreen");
+
+    auto* trail = controls->addNew<Wt::WContainerWidget>();
+    trail->setStyleClass("map-trail-group");
+    trail->addNew<Wt::WText>("Trail:");
+    auto* trail_slider = trail->addNew<Wt::WSlider>();
     trail_slider->addStyleClass("map-trail");
     trail_slider->setNativeControl(true);
     trail_slider->setRange(0, trail_steps.size() - 1);
     trail_slider->setValue(trail_step_);
     trail_slider->valueChanged().connect([this](int step) { set_trail(step); });
     trail_slider->sliderMoved().connect([this](int step) { set_trail(step); });
-    trail_text_ = controls->addNew<Wt::WText>();
+    trail_text_ = trail->addNew<Wt::WText>();
     trail_text_->setStyleClass("map-trail-points");
     set_trail(trail_step_);
 
@@ -884,8 +969,10 @@ std::string goby::apps::zeromq::LiaisonMap::track_js(const std::string& name, Ve
 void goby::apps::zeromq::LiaisonMap::run_map_js(const std::string& js)
 {
     // the Leaflet map object can be recreated by Wt, so the helpers are installed on demand
-    Wt::WApplication::instance()->doJavaScript("{var m=" + map_->mapJsRef() + ";if(m){" +
-                                               js_setup_ + js + "}}");
+    // an exception would stop Wt applying the rest of this and every later update
+    Wt::WApplication::instance()->doJavaScript(
+        "{var m=" + map_->mapJsRef() + ";if(m){try{" + js_setup_ + js +
+        "}catch(e){if(window.console)console.error('Liaison map:',e);}}}");
 }
 
 void goby::apps::zeromq::LiaisonMap::update_timer()

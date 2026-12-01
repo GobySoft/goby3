@@ -192,6 +192,22 @@ li.odd
 
 /* map tab */
 div.map-panel { font-size: 85%; }
+div.map-panel:fullscreen { background: #fff; overflow-y: auto; padding: 8px; box-sizing: border-box; }
+div.map-resize-handle
+{
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    height: 10px;
+    background: #eee;
+    border: 1px solid #ccc;
+    border-top: 0;
+    cursor: ns-resize;
+    touch-action: none;
+}
+div.map-resize-handle::after { content: ""; width: 32px; height: 2px; border-top: 1px solid #999; border-bottom: 1px solid #999; }
+div.map-resize-handle:hover, div.map-resize-handle:focus { background: #d6eef6; outline: none; }
+div.map-panel:fullscreen div.map-resize-handle { display: none; }
 
 table.map-vehicles { border-collapse: collapse; margin-top: 8px; font-variant-numeric: tabular-nums; }
 table.map-vehicles th, table.map-vehicles td
@@ -219,7 +235,7 @@ div.map-vehicle.stale { opacity: 0.4; }
 span.map-depth-gauge { position: absolute; left: 24px; top: -14px; line-height: 0; }
 span.map-depth-gauge text { fill: #1d2a36; paint-order: stroke; stroke: #fff; stroke-width: 2px; }
 div.map-depth-units { background: rgba(255, 255, 255, 0.8); padding: 0 5px; font-size: 11px; color: #333; }
-div.map-enc { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
+div.map-enc, div.map-trail-group { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
 span.map-enc-status { color: #666; }
 div.map-enc-sounding span
 {

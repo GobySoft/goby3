@@ -14,12 +14,17 @@
 
 - `goby_clang_tool -gen -interthread-manifest` adds a Julia or Python application's declared interthread to its interface file, and draws each outer-layer call on the thread its `interface.yml` gives; `goby_add_julia_app()` and `goby_add_python_app()` write the manifest and pass it on. `goby interface` draws each task or thread and validates its subscriptions ([#484](https://github.com/GobySoft/goby3/issues/484)).
 
+### Liaison
+
+- The Map tab's height can be dragged, and is remembered per browser. Expand fits the map to the window and Full screen fills the screen; `map_fill_window` starts the map fitted ([#482](https://github.com/GobySoft/goby3/issues/482)).
+
 ### Documentation
 
 - `-Ddoc_mathjax_relpath=` sets where the HTML documentation loads MathJax from, e.g. `/usr/share/javascript/mathjax` for offline docs; unset, Doxygen's default CDN is used ([#478](https://github.com/GobySoft/goby3/issues/478)).
 
 ### Bugs
 
+- Fixed a position with a NaN latitude or longitude stopping the Liaison Map tab from updating; such positions are now ignored ([#481](https://github.com/GobySoft/goby3/issues/481)).
 - Fixed a Julia task that subscribed twice to an INTERTHREAD group receiving each message twice per callback, and one full INTERTHREAD subscription stalling every other group ([#485](https://github.com/GobySoft/goby3/issues/485)).
 
 ## Version 3.7.0
