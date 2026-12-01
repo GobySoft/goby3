@@ -192,6 +192,12 @@ message TestRunConfig
             "Run the whole test this many times with the fixtures left running; fails if any pass "
             "fails"
     ];
+    optional bool progress = 34 [
+        (goby.field).description =
+            "Print each part of the HUMAN report as it finishes, and then a summary, rather than "
+            "the whole report at the end; only for output to stdout and --repeat 1. Default: when "
+            "stdout is a terminal"
+    ];
 }
 
 message TestValidateConfig

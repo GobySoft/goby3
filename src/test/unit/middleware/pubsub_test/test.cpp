@@ -462,6 +462,56 @@ void test_expand_runs()
     assert(unresolved[0].message().find("'B'") != std::string::npos);
 }
 
+void test_progress()
+{
+    // Progress reports each require_app and each run as it finishes, in order for a sequential
+    // test, with the same content as the final report; the SUMMARY rendering then leaves those
+    // sections out
+    auto test = parse_test(R"(
+        require_app { name: "alpha" timeout: 1 request_interval: 0.05 }
+        run { name: "first" wait: 0.1 }
+        run { name: "second" }
+    )");
+    std::vector<std::unique_ptr<PubSubTestEndpoint>> endpoints;
+    auto ep = std::make_unique<LoopbackEndpoint>("loop");
+    ep->set_alive({"alpha"});
+    endpoints.push_back(std::move(ep));
+    PubSubTestRunner runner(test, std::move(endpoints));
+
+    std::vector<std::string> events;
+    PubSubTestRunner::Progress progress;
+    progress.require_app_done = [&](const protobuf::PubSubTestRequireAppReport& req)
+    { events.push_back("require_app " + protobuf::PubSubTestResult_Name(req.result())); };
+    progress.run_started = [&](int index, const std::string& name)
+    { events.push_back("start " + std::to_string(index) + " " + name); };
+    progress.run_done = [&](int index, const protobuf::PubSubTestRunReport& r)
+    {
+        events.push_back("done " + std::to_string(index) + " " + r.name() + " " +
+                         protobuf::PubSubTestResult_Name(r.result()));
+        if (index == 0)
+            assert(r.elapsed() >= 0.1);
+    };
+    runner.set_progress(progress);
+    auto report = runner.run();
+
+    const std::vector<std::string> expected = {"require_app PASS", "start 0 first",
+                                               "done 0 first PASS", "start 1 second",
+                                               "done 1 second PASS"};
+    assert(events == expected);
+
+    const auto all = PubSubTestRunner::render_human(report);
+    const auto summary = PubSubTestRunner::render_human(report, PubSubTestRunner::Render::SUMMARY);
+    assert(all.find("require_app [loop]") != std::string::npos);
+    assert(all.find("[2] second") != std::string::npos);
+    assert(summary.find("Test: ") == 0);
+    assert(summary.find("require_app") == std::string::npos);
+    assert(summary.find("[1] first") == std::string::npos);
+    // the streamed sections and the summary together hold everything the full report does
+    assert(all == summary + PubSubTestRunner::render_require_app_human(report.require_app(0)) +
+                      PubSubTestRunner::render_run_human(report.run(0), 0) +
+                      PubSubTestRunner::render_run_human(report.run(1), 1));
+}
+
 void test_json_render()
 {
     auto report = run(parse_test("name: \"r\" run { name: \"noop\" }"));
@@ -485,6 +535,7 @@ int main(int argc, char* argv[])
     test_validator();
     test_intervehicle_validator();
     test_expand_runs();
+    test_progress();
     test_json_render();
 
     std::cout << "all tests passed" << std::endl;
