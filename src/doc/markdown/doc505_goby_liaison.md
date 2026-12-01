@@ -208,6 +208,8 @@ The list below the map shows each vehicle's heading, speed, depth, latitude and 
 
 Drag the bar under the map to change its height, which the browser remembers. Expand fits the map to the window below the controls (Restore returns it to the dragged height), and Full screen fills the screen with the map and its controls (Esc leaves).
 
+Ruler measures between two ends, clicked in turn: a point, a vehicle (the ruler follows it as it moves), or a feature (within a few pixels of one of its lines or points; the ruler measures to its nearest point, e.g. the edge of an op box). It shows the range and true bearing on the WGS84 ellipsoid, and with `app.geodesy` the difference in x and y. A third click starts a new measurement, Esc clears it, and Ruler again turns it off.
+
 Add ENC uploads an S-57 electronic navigational chart: a cell's `.000` file, or a `.zip` of cells such as those NOAA publishes. Liaison stores it under `enc_dir`, converts it with GDAL's `ogr2ogr` (which must be on the `PATH`, e.g. from `gdal-bin`), and draws it for every viewer as an overlay named after the cell: depth areas, land, contours, and aids to navigation and hazards with their names on hover. The soundings of every cell are a separate overlay, ENC soundings, shown from zoom 15, with the depth units each cell declares named in the map's corner. This is a simplified display for situational awareness, not a certified chart. Uploads are limited by Wt's `max-request-size`, set to 128 MB in the docroot's `wt_config.xml`.
 
 - pb_map_config

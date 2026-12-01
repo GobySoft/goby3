@@ -194,6 +194,8 @@ class LiaisonMap : public goby::zeromq::LiaisonContainer
     Wt::WContainerWidget* map_resize_handle_{nullptr};
     Wt::WPushButton* expand_button_{nullptr};
     Wt::WPushButton* fullscreen_button_{nullptr};
+    Wt::WPushButton* ruler_button_{nullptr};
+    Wt::WText* ruler_text_{nullptr};
     Wt::WLeafletMap* map_{nullptr};
     std::string js_setup_;
     Wt::WTable* vehicle_table_{nullptr};
