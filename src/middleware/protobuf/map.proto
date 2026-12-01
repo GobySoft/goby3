@@ -1,0 +1,111 @@
+syntax = "proto2";
+
+package goby.middleware.protobuf.map;
+
+// Geometry for maps of the operating area, such as goby_liaison's Map tab, published on
+// goby::middleware::map::feature (goby/middleware/map/groups.h). A feature is an id, a style and
+// parts; publishing the same id on the same group replaces it.
+
+message Point
+{
+    // degrees
+    optional double lat = 1;
+    optional double lon = 2;
+    // metres east (x) and north (y) on the datum (app.geodesy), or from relative_to's position
+    optional double x = 3;
+    optional double y = 4;
+    // a vehicle's name: x and y are offsets from it, and the point moves with it
+    optional string relative_to = 5;
+}
+
+message Style
+{
+    optional string stroke = 1;  // CSS colour
+    optional string fill = 2;    // CSS colour; closed paths, circles and ellipses
+    optional string label_colour = 3;
+    optional double stroke_width = 4;  // pixels
+    // pixels: the radius of a point, and of a dot at each vertex of a path (0 for none)
+    optional double vertex_size = 5;
+    optional double opacity = 6;       // 0 to 1, of the stroke, or of an image
+    optional double fill_opacity = 7;  // 0 to 1
+    optional bool dashed = 8;
+}
+
+message Path
+{
+    repeated Point point = 1;
+    // a polygon, filled with style.fill
+    optional bool closed = 2 [default = false];
+}
+
+message Circle
+{
+    required Point center = 1;
+    required double radius = 2;  // metres
+}
+
+message Ellipse
+{
+    required Point center = 1;
+    required double semi_major = 2;  // metres
+    required double semi_minor = 3;  // metres
+    // bearing of the major axis, degrees clockwise from north
+    optional double orientation = 4 [default = 0];
+}
+
+// A line from origin along a bearing, e.g. a passive sonar bearing or the end of a VIEW_SEGLR
+message Ray
+{
+    required Point origin = 1;
+    required double bearing = 2;  // degrees clockwise from north
+    required double length = 3;   // metres
+    // metres: an arrow head at the far end (0 for none)
+    optional double head_size = 4 [default = 0];
+}
+
+// A georeferenced image, e.g. an ocean model's field, stretched between two corners
+message Image
+{
+    required Point south_west = 1;
+    required Point north_east = 2;
+    oneof source
+    {
+        // read by the map's server, which draws the file again when it changes
+        string file = 3;
+        bytes data = 4;
+    }
+    optional string mime_type = 5 [default = "image/png"];
+}
+
+message Part
+{
+    oneof shape
+    {
+        Point point = 1;
+        Path path = 2;
+        Circle circle = 3;
+        Ellipse ellipse = 4;
+        Ray ray = 5;
+        Image image = 6;
+    }
+    // overrides the feature's style
+    optional Style style = 10;
+    optional string label = 11;
+}
+
+message Feature
+{
+    // unique on its group: the same id replaces the feature
+    required string id = 1;
+    optional string label = 2;
+    // the map's layer control entry that shows and hides it
+    optional string layer = 3;
+    // a vehicle that owns it: hidden when that vehicle is
+    optional string entity = 4;
+    // false erases the feature with this id
+    optional bool active = 5 [default = true];
+    // seconds until it expires (unset: until replaced or erased)
+    optional double duration = 6;
+    repeated Part part = 10;
+    optional Style style = 11;
+}

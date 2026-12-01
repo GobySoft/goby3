@@ -6,8 +6,8 @@
 
     var gobyMap = (window.gobyMap = {});
 
-    // opts.tiles: layer specs (see LiaisonMap::tile_layers_json); opts.onDrag: called when the
-    // viewer drags the map
+    // opts.tiles: layer specs (see LiaisonMap::tile_layers_json); opts.datum: app.geodesy's origin
+    // as [lat, lon], or null; opts.onDrag: called when the viewer drags the map
     gobyMap.setup = function (m, opts) {
         if (m.gobyReady)
             return;
@@ -17,6 +17,8 @@
         installTracks(m);
         installEntityLayers(m);
         installEllipses(m);
+        installFeatures(m);
+        installReadout(m, opts.datum);
         installEnc(m);
         // panning programmatically also moves the map, so only a drag means the viewer took over
         m.on('dragstart', opts.onDrag);
@@ -210,6 +212,123 @@
             else
                 e.setLatLngs(points);
         };
+    }
+
+    // Features (goby.middleware.protobuf.map.Feature), drawn by the server as points, lines,
+    // polygons and images in lat/lon. key: unique across groups; cls: the layer classes that hide
+    // it
+    function installFeatures(m) {
+        m.gobyFeatures = {};
+        var label = function (text, colour) {
+            var span = document.createElement('span');
+            span.textContent = text;
+            if (colour)
+                span.style.color = colour;
+            return span;
+        };
+        m.gobyRemoveFeature = function (key) {
+            var old = m.gobyFeatures[key];
+            if (old) {
+                m.removeLayer(old);
+                delete m.gobyFeatures[key];
+            }
+        };
+        m.gobyFeature = function (key, cls, f) {
+            m.gobyRemoveFeature(key);
+            var group = L.layerGroup(), first = true;
+            f.parts.forEach(function (p) {
+                var s = p.style, colour = s.stroke || '#e36034', c = 'map-feature ' + cls, layer = null;
+                var line = {
+                    color: colour, weight: s.width != null ? s.width : 2,
+                    opacity: s.opacity != null ? s.opacity : 1,
+                    dashArray: s.dashed ? '6 4' : null, interactive: false, className: c
+                };
+                var fill = {
+                    fillColor: s.fill || colour,
+                    fillOpacity: s.fillOpacity != null ? s.fillOpacity : s.fill ? 0.3 : 0.1
+                };
+                if (p.kind === 'point') {
+                    var r = s.vertex != null ? s.vertex : 4;
+                    layer = L.circleMarker(p.points[0], Object.assign({}, line, {
+                        radius: r, stroke: r > 0, fill: r > 0, fillColor: s.fill || colour,
+                        fillOpacity: s.fillOpacity != null ? s.fillOpacity : 0.9
+                    }));
+                } else if (p.kind === 'line' || p.kind === 'polygon') {
+                    layer = p.kind === 'line' ? L.polyline(p.points, line)
+                        : L.polygon(p.points, Object.assign({}, line, fill));
+                    if (s.vertex > 0)
+                        p.points.forEach(function (ll) {
+                            group.addLayer(L.circleMarker(ll, Object.assign({}, line, {
+                                radius: s.vertex, fillColor: colour, fillOpacity: 1
+                            })));
+                        });
+                } else if (p.kind === 'image') {
+                    layer = L.imageOverlay(p.url, p.points, {
+                        opacity: s.opacity != null ? s.opacity : 0.7, interactive: false, className: c
+                    });
+                }
+                if (!layer)
+                    return;
+                group.addLayer(layer);
+                // the feature's label goes on its first part, unless that part has its own
+                var text = p.label || (first ? f.label : '');
+                if (text && p.kind !== 'image')
+                    layer.bindTooltip(label(text, s.labelColour), {
+                        permanent: true, direction: 'right', interactive: false,
+                        className: 'map-feature-label ' + cls
+                    });
+                first = false;
+            });
+            m.gobyFeatures[key] = group.addTo(m);
+        };
+    }
+
+    // UTM easting and northing on WGS84 (Snyder's series), as goby::util::UTMGeodesy uses: zone
+    // from longitude alone and no false northing south of the equator
+    function utm(lat, lon, zone) {
+        var a = 6378137, f = 1 / 298.257223563, k0 = 0.9996;
+        var e2 = f * (2 - f), ep2 = e2 / (1 - e2);
+        var phi = lat * Math.PI / 180, lam0 = ((zone - 1) * 6 - 180 + 3) * Math.PI / 180;
+        var sin = Math.sin(phi), cos = Math.cos(phi), tan = Math.tan(phi);
+        var N = a / Math.sqrt(1 - e2 * sin * sin), T = tan * tan, C = ep2 * cos * cos;
+        var A = cos * (lon * Math.PI / 180 - lam0);
+        var M = a * ((1 - e2 / 4 - 3 * e2 * e2 / 64 - 5 * e2 * e2 * e2 / 256) * phi -
+            (3 * e2 / 8 + 3 * e2 * e2 / 32 + 45 * e2 * e2 * e2 / 1024) * Math.sin(2 * phi) +
+            (15 * e2 * e2 / 256 + 45 * e2 * e2 * e2 / 1024) * Math.sin(4 * phi) -
+            (35 * e2 * e2 * e2 / 3072) * Math.sin(6 * phi));
+        var x = k0 * N * (A + (1 - T + C) * Math.pow(A, 3) / 6 +
+            (5 - 18 * T + T * T + 72 * C - 58 * ep2) * Math.pow(A, 5) / 120) + 500000;
+        var y = k0 * (M + N * tan * (A * A / 2 + (5 - T + 9 * C + 4 * C * C) * Math.pow(A, 4) / 24 +
+            (61 - 58 * T + T * T + 600 * C - 330 * ep2) * Math.pow(A, 6) / 720));
+        return [x, y];
+    }
+
+    // The cursor's position, and its local x/y when there is a datum. Worked out here, not by
+    // the server, so moving the mouse costs no round trip.
+    function installReadout(m, datum) {
+        var zone = datum ? Math.floor((datum[1] + 180) / 6) % 60 + 1 : 0;
+        var origin = datum ? utm(datum[0], datum[1], zone) : null;
+        m.gobyLocalXY = function (lat, lon) {
+            if (!origin)
+                return null;
+            var p = utm(lat, lon, zone);
+            return [p[0] - origin[0], p[1] - origin[1]];
+        };
+        var control = L.control({ position: 'bottomleft' });
+        control.onAdd = function () { return L.DomUtil.create('div', 'map-cursor'); };
+        control.addTo(m);
+        var div = control.getContainer();
+        div.style.display = 'none';
+        var hemi = function (v, pos, neg) { return Math.abs(v).toFixed(6) + '\u00b0 ' + (v < 0 ? neg : pos); };
+        m.on('mousemove', function (e) {
+            var text = hemi(e.latlng.lat, 'N', 'S') + ', ' + hemi(e.latlng.lng, 'E', 'W');
+            var xy = m.gobyLocalXY(e.latlng.lat, e.latlng.lng);
+            if (xy)
+                text += ' \u00b7 x ' + xy[0].toFixed(1) + ' m, y ' + xy[1].toFixed(1) + ' m';
+            div.textContent = text;
+            div.style.display = '';
+        });
+        m.on('mouseout', function () { div.style.display = 'none'; });
     }
 
     // A simplified chart: depth areas shaded by their shallow limit, land, contours, soundings

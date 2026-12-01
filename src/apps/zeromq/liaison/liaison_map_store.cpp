@@ -21,10 +21,11 @@
 // You should have received a copy of the GNU General Public License
 // along with Goby.  If not, see <http://www.gnu.org/licenses/>.
 
-#include <algorithm> // for max
-#include <cmath>     // for isfinite, cos, sqrt
-#include <cstdlib>   // for abs
-#include <iterator>  // for prev
+#include <algorithm>  // for max, find
+#include <cmath>      // for isfinite, cos, sqrt
+#include <cstdlib>    // for abs
+#include <filesystem> // for last_write_time
+#include <iterator>   // for prev
 
 #include "goby/util/debug_logger/flex_ostream.h" // for glog
 
@@ -121,6 +122,14 @@ bool goby::apps::zeromq::MapStore::update(const EntityUpdate& update, Clock::tim
 
     if (position)
     {
+        // features drawn relative to this vehicle move with it
+        for (auto& [key, record] : features_)
+        {
+            if (std::find(record.vehicles.begin(), record.vehicles.end(), update.name) !=
+                record.vehicles.end())
+                record.seq = ++seq_;
+        }
+
         const bool moved = vehicle.track.empty() ||
                            distance_meters(vehicle.track.back().lat, vehicle.track.back().lon, lat,
                                            lon) >= track_min_move_meters_;
@@ -165,6 +174,91 @@ void goby::apps::zeromq::MapStore::trim(Clock::time_point now)
 {
     std::lock_guard<std::mutex> lock(mutex_);
     for (auto& [name, vehicle] : vehicles_) trim(vehicle, now);
+
+    for (auto it = features_.begin(); it != features_.end();)
+    {
+        auto& record = it->second;
+        if (record.expires && now >= *record.expires)
+        {
+            it = features_.erase(it);
+            continue;
+        }
+        if (!record.files.empty())
+        {
+            auto files = image_files(*record.feature);
+            if (files != record.files)
+            {
+                record.files = std::move(files);
+                record.seq = ++seq_;
+            }
+        }
+        ++it;
+    }
+}
+
+std::map<std::string, std::int64_t>
+goby::apps::zeromq::MapStore::image_files(const goby::middleware::protobuf::map::Feature& feature)
+{
+    std::map<std::string, std::int64_t> files;
+    for (const auto& part : feature.part())
+    {
+        if (part.has_image() && part.image().has_file())
+        {
+            std::error_code ec;
+            const auto time = std::filesystem::last_write_time(part.image().file(), ec);
+            files[part.image().file()] = ec ? -1 : time.time_since_epoch().count();
+        }
+    }
+    return files;
+}
+
+void goby::apps::zeromq::MapStore::update_feature(
+    const std::string& group, const goby::middleware::protobuf::map::Feature& feature,
+    Clock::time_point now)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto key = group + "|" + feature.id();
+    if (!feature.active())
+    {
+        features_.erase(key);
+        return;
+    }
+
+    FeatureRecord record;
+    record.feature = std::make_shared<const goby::middleware::protobuf::map::Feature>(feature);
+    record.seq = ++seq_;
+    if (feature.has_duration())
+        record.expires = now + std::chrono::duration_cast<Clock::duration>(
+                                   std::chrono::duration<double>(feature.duration()));
+    record.vehicles = referenced_vehicles(feature);
+    record.files = image_files(feature);
+    features_[key] = std::move(record);
+}
+
+std::uint64_t goby::apps::zeromq::MapStore::features_since(std::uint64_t after,
+                                                           std::vector<DrawnFeature>& changed,
+                                                           std::vector<std::string>& live) const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto vehicle_position = [this](const std::string& name) -> std::optional<LatLon>
+    {
+        auto it = vehicles_.find(name);
+        if (it == vehicles_.end() || !it->second.has_position)
+            return std::nullopt;
+        return LatLon{it->second.fix.lat, it->second.fix.lon};
+    };
+
+    for (const auto& [key, record] : features_)
+    {
+        live.push_back(key);
+        if (record.seq > after)
+        {
+            auto drawn = draw(key, record.feature, vehicle_position);
+            drawn.version = record.seq;
+            changed.push_back(std::move(drawn));
+        }
+    }
+    return seq_;
 }
 
 void goby::apps::zeromq::MapStore::trim(Vehicle& vehicle, Clock::time_point now)

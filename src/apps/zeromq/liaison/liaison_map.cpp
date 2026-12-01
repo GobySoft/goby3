@@ -43,6 +43,7 @@
 #include <Wt/WFileResource.h>    // for WFileResource
 #include <Wt/WFileUpload.h>      // for WFileUpload
 #include <Wt/WLength.h>          // for WLength
+#include <Wt/WMemoryResource.h>  // for WMemoryResource
 #include <Wt/WPushButton.h>      // for WPushButton
 #include <Wt/WSlider.h>          // for WSlider
 #include <Wt/WString.h>          // for WString
@@ -381,6 +382,9 @@ goby::apps::zeromq::LiaisonMap::LiaisonMap(const protobuf::LiaisonConfig& cfg,
 
     user_drag_.connect([this]() { set_following(""); });
 
+    if (cfg.app().has_geodesy())
+        datum_.emplace(cfg.app().geodesy().lat_origin(), cfg.app().geodesy().lon_origin());
+
     for (const auto& style : map_cfg_.style())
     {
         StyleRule rule{std::nullopt, style};
@@ -456,8 +460,11 @@ void goby::apps::zeromq::LiaisonMap::create_map()
     create_vehicle_list(map_panel_);
     Wt::WApplication::instance()->doJavaScript(map_size_js());
 
-    js_setup_ = "gobyMap.setup(m,{tiles:" + tile_layers_json() + ",onDrag:function(){" +
-                user_drag_.createCall({}) + "}});";
+    std::string datum = "null";
+    if (datum_)
+        datum = "[" + js_number(datum_->first) + "," + js_number(datum_->second) + "]";
+    js_setup_ = "gobyMap.setup(m,{tiles:" + tile_layers_json() + ",datum:" + datum +
+                ",onDrag:function(){" + user_drag_.createCall({}) + "}});";
 
     for (const auto& cell : enc::stored_cells(enc_dir_)) add_enc_cell(cell);
 }
@@ -742,7 +749,9 @@ void goby::apps::zeromq::LiaisonMap::update_map()
         fit_all();
     }
 
-    // layers first: the tracks and ellipses that follow name them
+    tracks += features_js();
+
+    // layers first: the tracks, ellipses and features that follow name them
     tracks = pending_js_ + tracks;
     pending_js_.clear();
     if (!tracks.empty())
@@ -916,6 +925,120 @@ std::string goby::apps::zeromq::LiaisonMap::ellipse_js(const std::string& name, 
            js_number(fix.lon) + "," + js_number(fix.ellipse_major) + "," +
            js_number(fix.ellipse_minor) + "," +
            js_number(std::isnan(fix.ellipse_orientation) ? 0 : fix.ellipse_orientation) + ");";
+}
+
+std::string goby::apps::zeromq::LiaisonMap::features_js()
+{
+    std::vector<DrawnFeature> changed;
+    std::vector<std::string> live;
+    feature_seq_ = store_->features_since(feature_seq_, changed, live);
+
+    std::string js;
+    const std::set<std::string> live_keys(live.begin(), live.end());
+    auto remove = [&](const std::string& key)
+    {
+        js += "m.gobyRemoveFeature(" + Wt::WWebWidget::jsStringLiteral(key) + ");";
+        feature_images_.erase(key);
+        drawn_features_.erase(key);
+    };
+    for (auto it = drawn_features_.begin(); it != drawn_features_.end();)
+    {
+        const auto key = *it++;
+        if (!live_keys.count(key))
+            remove(key);
+    }
+
+    for (const auto& feature : changed)
+    {
+        // hidden with the vehicle that owns it
+        auto owner = vehicles_.find(feature.feature->entity());
+        if (owner != vehicles_.end() && owner->second.hidden)
+        {
+            if (drawn_features_.count(feature.key))
+                remove(feature.key);
+            continue;
+        }
+        js += feature_js(feature);
+        drawn_features_.insert(feature.key);
+    }
+    return js;
+}
+
+std::string goby::apps::zeromq::LiaisonMap::feature_js(const DrawnFeature& drawn)
+{
+    const auto& feature = *drawn.feature;
+    std::string cls = layer_class(feature.has_layer() ? feature.layer() : "Features");
+    auto owner = vehicles_.find(feature.entity());
+    if (owner != vehicles_.end() && !owner->second.layer_class.empty())
+        cls += " " + owner->second.layer_class;
+
+    auto& images = feature_images_[drawn.key];
+    images.clear();
+
+    Wt::Json::Array parts;
+    for (const auto& part : drawn.parts)
+    {
+        Wt::Json::Object p;
+        switch (part.kind)
+        {
+            case DrawnPart::Kind::POINT: p["kind"] = Wt::Json::Value("point"); break;
+            case DrawnPart::Kind::LINE: p["kind"] = Wt::Json::Value("line"); break;
+            case DrawnPart::Kind::POLYGON: p["kind"] = Wt::Json::Value("polygon"); break;
+            case DrawnPart::Kind::IMAGE: p["kind"] = Wt::Json::Value("image"); break;
+        }
+        Wt::Json::Array points;
+        for (const auto& [lat, lon] : part.points)
+        {
+            Wt::Json::Array ll;
+            ll.push_back(Wt::Json::Value(lat));
+            ll.push_back(Wt::Json::Value(lon));
+            points.push_back(Wt::Json::Value(std::move(ll)));
+        }
+        p["points"] = Wt::Json::Value(std::move(points));
+
+        const auto& s = part.style;
+        Wt::Json::Object style;
+        if (s.has_stroke())
+            style["stroke"] = Wt::Json::Value(Wt::WString::fromUTF8(safe_colour(s.stroke(), "")));
+        if (s.has_fill())
+            style["fill"] = Wt::Json::Value(Wt::WString::fromUTF8(safe_colour(s.fill(), "")));
+        if (s.has_label_colour())
+            style["labelColour"] =
+                Wt::Json::Value(Wt::WString::fromUTF8(safe_colour(s.label_colour(), "")));
+        if (s.has_stroke_width())
+            style["width"] = Wt::Json::Value(s.stroke_width());
+        if (s.has_vertex_size())
+            style["vertex"] = Wt::Json::Value(s.vertex_size());
+        if (s.has_opacity())
+            style["opacity"] = Wt::Json::Value(s.opacity());
+        if (s.has_fill_opacity())
+            style["fillOpacity"] = Wt::Json::Value(s.fill_opacity());
+        if (s.dashed())
+            style["dashed"] = Wt::Json::Value(true);
+        p["style"] = Wt::Json::Value(std::move(style));
+        p["label"] = Wt::Json::Value(Wt::WString::fromUTF8(part.label));
+
+        if (part.image)
+        {
+            std::shared_ptr<Wt::WResource> resource;
+            if (part.image->has_file())
+                resource = std::make_shared<Wt::WFileResource>(part.image->mime_type(),
+                                                               part.image->file());
+            else
+                resource = std::make_shared<Wt::WMemoryResource>(
+                    part.image->mime_type(), std::vector<unsigned char>(part.image->data().begin(),
+                                                                        part.image->data().end()));
+            p["url"] = Wt::Json::Value(Wt::WString::fromUTF8(resource->url()));
+            images.push_back(resource);
+        }
+        parts.push_back(Wt::Json::Value(std::move(p)));
+    }
+
+    Wt::Json::Object f;
+    f["label"] = Wt::Json::Value(Wt::WString::fromUTF8(feature.label()));
+    f["parts"] = Wt::Json::Value(std::move(parts));
+    return "m.gobyFeature(" + Wt::WWebWidget::jsStringLiteral(drawn.key) + "," +
+           Wt::WWebWidget::jsStringLiteral(cls) + "," + Wt::Json::serialize(f, 0) + ");";
 }
 
 std::string goby::apps::zeromq::LiaisonMap::layer_class(const std::string& layer)

@@ -30,6 +30,7 @@
 #include "goby/util/debug_logger/flex_ostream.h"   // for glog
 #include "goby/util/geodesy.h"                     // for UTMGeodesy
 
+#include "liaison_map_feature.h"
 #include "liaison_map_source.h"
 #include "liaison_map_subscriber.h"
 
@@ -103,6 +104,46 @@ goby::apps::zeromq::MapSubscriber::Thread::Thread(const protobuf::LiaisonConfig&
         subscribe(node_status);
     }
     for (const auto& source : cfg.pb_map_config().source()) subscribe(source);
+
+    for (auto feature : cfg.pb_map_config().feature()) add_feature("config", feature);
+    if (cfg.pb_map_config().has_grid())
+    {
+        if (geodesy_)
+            store_->update_feature("config", grid_feature(cfg.pb_map_config().grid(), *geodesy_));
+        else
+            problem("The grid needs app.geodesy");
+    }
+
+    using goby::middleware::protobuf::map::Feature;
+    subscriptions_.push_back(interprocess().subscribe_regex(
+        [this](const std::vector<unsigned char>& data, int /*scheme*/, const std::string& /*type*/,
+               const goby::middleware::Group& group)
+        {
+            Feature feature;
+            if (feature.ParseFromArray(data.data(), data.size()))
+                add_feature(std::string(group), feature);
+        },
+        {goby::middleware::MarshallingScheme::PROTOBUF},
+        exact_regex(Feature::descriptor()->full_name()),
+        cfg.pb_map_config().feature_group_regex()));
+}
+
+void goby::apps::zeromq::MapSubscriber::Thread::add_feature(
+    const std::string& group, goby::middleware::protobuf::map::Feature feature)
+{
+    for (const auto& p : resolve_datum_points(feature, geodesy_.get()))
+    {
+        // once per feature: a publisher repeats the same mistake
+        if (problem_features_.insert(group + "|" + feature.id()).second)
+            problem(p);
+    }
+    store_->update_feature(group, feature);
+}
+
+void goby::apps::zeromq::MapSubscriber::Thread::problem(const std::string& text)
+{
+    glog.is_warn() && glog << "Liaison Map: " << text << std::endl;
+    store_->add_problem(text);
 }
 
 void goby::apps::zeromq::MapSubscriber::Thread::subscribe(const Source& source)
@@ -115,8 +156,7 @@ void goby::apps::zeromq::MapSubscriber::Thread::subscribe(const Source& source)
     }
     catch (const std::exception& e)
     {
-        glog.is_warn() && glog << "Liaison Map: ignoring a source: " << e.what() << std::endl;
-        store_->add_problem(std::string("Ignoring a source: ") + e.what());
+        problem(std::string("Ignoring a source: ") + e.what());
         return;
     }
 

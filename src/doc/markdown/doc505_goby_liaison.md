@@ -138,6 +138,27 @@ pb_map_config {
 }
 ```
 
+Geometry is drawn from `goby.middleware.protobuf.map.Feature` (`goby/middleware/protobuf/map.proto`), published on `goby::middleware::map::feature` (`goby/middleware/map/groups.h`) or written in the configuration: points, paths (closed for a polygon), circles, ellipses, rays (a bearing line, with an arrow head) and georeferenced images, each in lat/lon, in x/y on the datum, or relative to a vehicle, so that it moves with it. A feature published again with the same id replaces it, `active: false` erases it and `duration` expires it. Each has a style and labels, and its `layer` is an entry in the layer control (Features by default). For example, an op box, and a bearing from a vehicle that lasts a minute:
+
+```
+pb_map_config {
+  feature {
+    id: "opbox" label: "Op box" layer: "Op area"
+    style { stroke: "#b7322c" dashed: true }
+    part { path { closed: true point { x: -300 y: -300 } point { x: 300 y: -300 }
+                  point { x: 300 y: 300 } point { x: -300 y: 300 } } }
+  }
+  grid { spacing: 100 extent: 1000 }
+}
+```
+
+```
+id: "bearing" duration: 60
+part { ray { origin { relative_to: "auv0" } bearing: 45 length: 2000 head_size: 50 } }
+```
+
+`grid` draws a local x/y grid on the datum. With `app.geodesy` the cursor's position is shown in the map's corner in x and y as well as latitude and longitude.
+
 Each source's `layer` is an entry in the layer control that shows and hides its vehicles, their tracks and ellipses. Symbols follow the type: an arrow for vehicles (a dot without a heading), a hull for ships, a ring for buoys and moorings, and a diamond for targets. `style` rules change the colour or symbol of the vehicles they match, or hide them. Problems with a source, such as a type that is not loaded or a path the message does not have, are shown above the map.
 
 The list below the map shows each vehicle's heading, speed, depth, latitude and longitude, and the age of its last position, plus its pitch, roll, altitude and local x and y once any vehicle reports them. Click a row to centre on that vehicle, or choose it under Follow to keep it centred (dragging the map stops following). Vehicles that have not reported for `stale_timeout_seconds` are faded and show their age beside their name; Show age does this for every vehicle. The Trail slider sets how far back each track is drawn, from Off through 30 s to 2 h, or All; points age out of the trail even when a vehicle stops reporting. Show depth adds a gauge beside each vehicle below the surface: the surface at the top, 5000 m at the bottom on a log scale, with ticks at 10, 100 and 1000 m.
@@ -158,6 +179,9 @@ Add ENC uploads an S-57 electronic navigational chart: a cell's `.000` file, or 
 		+ only_if: `path` and `regex` (matching the whole text of the field); messages failing one are ignored. `pass_if_absent` lets through messages without the field.
 		+ layer: Layer control entry for this source's vehicles. Defaults to Vehicles.
 		+ default_type: Type when the message does not give one.
+	- feature: Features to draw from the start, as if published (`goby.middleware.protobuf.map.Feature`).
+	- feature_group_regex: Groups carrying `Feature`. Defaults to `goby::middleware::map::feature`.
+	- grid: `spacing` and `extent` in metres (default 100 and 1000), `layer` (Grid) and `style`. Needs `app.geodesy`.
 	- style: Rules matching vehicles by `name_regex`, `type` and `layer`, each setting `colour`, `symbol` (ARROW, SHIP, RING, DIAMOND, DOT) or `hidden`. Later matching rules win.
 	- fit_on_first_fix: Zoom to the first vehicle position received. Defaults to true.
 	- track_length: Most track points kept per vehicle. Defaults to 5000.

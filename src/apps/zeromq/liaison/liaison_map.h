@@ -33,6 +33,7 @@
 #include <memory>     // for shared_ptr
 #include <optional>   // for optional
 #include <regex>      // for regex
+#include <set>        // for set
 #include <string>     // for string
 #include <utility>    // for pair
 #include <vector>     // for vector
@@ -54,6 +55,7 @@ class WFileResource;
 class WFileUpload;
 class WContainerWidget;
 class WPushButton;
+class WResource;
 class WTable;
 class WTableRow;
 class WText;
@@ -143,6 +145,8 @@ class LiaisonMap : public goby::zeromq::LiaisonContainer
                            std::chrono::steady_clock::duration age) const;
     std::string track_js(const std::string& name, Vehicle& vehicle);
     std::string ellipse_js(const std::string& name, Vehicle& vehicle);
+    std::string features_js();
+    std::string feature_js(const DrawnFeature& feature);
     std::string layer_class(const std::string& layer);
     void apply_style(Vehicle& vehicle);
     void run_map_js(const std::string& js);
@@ -160,6 +164,11 @@ class LiaisonMap : public goby::zeromq::LiaisonContainer
     const protobuf::ProtobufMapConfig map_cfg_;
     const std::shared_ptr<const MapStore> store_;
     std::uint64_t store_seq_{0};
+    std::uint64_t feature_seq_{0};
+    std::set<std::string> drawn_features_;
+    std::map<std::string, std::vector<std::shared_ptr<Wt::WResource>>> feature_images_;
+    // app.geodesy's origin, for the cursor's x and y
+    std::optional<std::pair<double, double>> datum_;
     const double update_freq_;
     bool map_available_{false};
     bool focused_{false};
