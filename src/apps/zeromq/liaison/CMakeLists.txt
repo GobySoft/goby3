@@ -9,6 +9,7 @@ add_library(goby_liaison_core SHARED
   liaison_map.cpp
   liaison_map_enc.cpp
   liaison_map_store.cpp
+  liaison_map_source.cpp
   liaison_map_subscriber.cpp
 )
 

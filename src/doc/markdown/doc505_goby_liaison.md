@@ -111,6 +111,35 @@ The `goby_liaison` Map shows the vehicles reporting on the *interprocess* layer,
 
 Positions come from `goby.middleware.frontseat.protobuf.NodeStatus` on `goby::middleware::frontseat::node_status`, as published by `goby_frontseat_interface`. Vehicles are named by `NodeStatus.name`. Positions received over the *intervehicle* layer must be republished on *interprocess* to be shown.
 
+Any other message can place vehicles, contacts and the like, or add columns to the list, through a `MAPPED` source: its fields map attributes (name, position, heading, type, ...) to fields of the message, by path, so no code is needed. The type must be loaded (`load_shared_library` or `load_proto_file`). Positions in local x and y need `app.geodesy`, which also adds X and Y to every vehicle in the list. A source without a position only adds its columns to vehicles other sources place, for example a helm's mode and state:
+
+```
+pb_map_config {
+  source { kind: NODE_STATUS }
+  source {
+    kind: MAPPED
+    type: "goby3_examples.trail.Contact"
+    group_regex: "^trail::contact$"
+    layer: "Contacts"
+    default_type: SHIP
+    field { attribute: "name" path: "name" }
+    field { attribute: "x" path: "x" }
+    field { attribute: "y" path: "y" }
+    field { attribute: "heading" path: "course" }
+    field { attribute: "speed" path: "speed" }
+  }
+  source {
+    kind: MAPPED
+    type: "goby3_examples.trail.LinkReport"
+    group_regex: "^trail::link$"
+    field { attribute: "name" path: "name" }
+    field { attribute: "Link" path: "link" }
+  }
+}
+```
+
+Each source's `layer` is an entry in the layer control that shows and hides its vehicles, their tracks and ellipses. Symbols follow the type: an arrow for vehicles (a dot without a heading), a hull for ships, a ring for buoys and moorings, and a diamond for targets. `style` rules change the colour or symbol of the vehicles they match, or hide them. Problems with a source, such as a type that is not loaded or a path the message does not have, are shown above the map.
+
 The list below the map shows each vehicle's heading, speed, depth, latitude and longitude, and the age of its last position, plus its pitch, roll, altitude and local x and y once any vehicle reports them. Click a row to centre on that vehicle, or choose it under Follow to keep it centred (dragging the map stops following). Vehicles that have not reported for `stale_timeout_seconds` are faded and show their age beside their name; Show age does this for every vehicle. The Trail slider sets how far back each track is drawn, from Off through 30 s to 2 h, or All; points age out of the trail even when a vehicle stops reporting. Show depth adds a gauge beside each vehicle below the surface: the surface at the top, 5000 m at the bottom on a log scale, with ticks at 10, 100 and 1000 m.
 
 `goby_liaison` keeps the positions it receives from when it starts, each track point for `history_seconds`, so a page opened later shows the tracks from before it and every browser shows the same vehicles and tracks. Clear tracks clears this browser's view only; reloading the page shows the kept tracks again.
@@ -120,10 +149,16 @@ Drag the bar under the map to change its height, which the browser remembers. Ex
 Add ENC uploads an S-57 electronic navigational chart: a cell's `.000` file, or a `.zip` of cells such as those NOAA publishes. Liaison stores it under `enc_dir`, converts it with GDAL's `ogr2ogr` (which must be on the `PATH`, e.g. from `gdal-bin`), and draws it for every viewer as an overlay named after the cell: depth areas, land, contours, and aids to navigation and hazards with their names on hover. The soundings of every cell are a separate overlay, ENC soundings, shown from zoom 15, with the depth units each cell declares named in the map's corner. This is a simplified display for situational awareness, not a certified chart. Uploads are limited by Wt's `max-request-size`, set to 128 MB in the docroot's `wt_config.xml`.
 
 - pb_map_config
-	- source: Position sources, replacing the default NodeStatus source:
-		+ kind: NODE_STATUS (`NodeStatus`) or GPSD_TPV (`goby.middleware.protobuf.gpsd.TimePositionVelocity` from `goby_gps`).
-		+ group_regex: Defaults to `goby::middleware::frontseat::node_status` or `goby::middleware::groups::gpsd::tpv`.
+	- source: Position and status sources, replacing the default NodeStatus source:
+		+ kind: NODE_STATUS (`NodeStatus`), GPSD_TPV (`goby.middleware.protobuf.gpsd.TimePositionVelocity` from `goby_gps`), or MAPPED (any type, through `field`).
+		+ group_regex: Defaults to `goby::middleware::frontseat::node_status` or `goby::middleware::groups::gpsd::tpv`; required for MAPPED.
 		+ name_override: Vehicle name for messages without one (always used for GPSD_TPV). Defaults to this platform's name.
+		+ type: MAPPED: the protobuf type.
+		+ field: `attribute` and `path` (through embedded messages with `.`), with an optional `scale` (e.g. -1 to make a z a depth) and `header`. Attributes are name, lat, lon, x, y, heading, speed, depth, altitude, pitch, roll, type (a `VehicleType` name or number), ellipse_major, ellipse_minor, ellipse_orientation (an uncertainty ellipse), or any other name, which becomes a column. On NODE_STATUS and GPSD_TPV, fields add to their own, replacing the one for the same attribute.
+		+ only_if: `path` and `regex` (matching the whole text of the field); messages failing one are ignored. `pass_if_absent` lets through messages without the field.
+		+ layer: Layer control entry for this source's vehicles. Defaults to Vehicles.
+		+ default_type: Type when the message does not give one.
+	- style: Rules matching vehicles by `name_regex`, `type` and `layer`, each setting `colour`, `symbol` (ARROW, SHIP, RING, DIAMOND, DOT) or `hidden`. Later matching rules win.
 	- fit_on_first_fix: Zoom to the first vehicle position received. Defaults to true.
 	- track_length: Most track points kept per vehicle. Defaults to 5000.
 	- history_seconds: How long each track point is kept. 0 or negative keeps up to `track_length` points however old. Defaults to 7200.

@@ -34,19 +34,28 @@
 
 #include "liaison_map_store.h"
 
+using goby::apps::zeromq::EntityUpdate;
+using goby::apps::zeromq::MapAttribute;
 using goby::apps::zeromq::MapStore;
-using goby::apps::zeromq::VehicleFix;
 using namespace std::chrono_literals;
 
 namespace
 {
-VehicleFix fix(const std::string& name, double lat, double lon)
+EntityUpdate fix(const std::string& name, double lat, double lon)
 {
-    VehicleFix f;
-    f.name = name;
-    f.lat = lat;
-    f.lon = lon;
-    return f;
+    EntityUpdate u;
+    u.name = name;
+    u.values[MapAttribute::LAT] = lat;
+    u.values[MapAttribute::LON] = lon;
+    return u;
+}
+
+EntityUpdate status(const std::string& name, const std::string& header, const std::string& text)
+{
+    EntityUpdate u;
+    u.name = name;
+    u.columns[header] = text;
+    return u;
 }
 
 // roughly 111 m per 0.001 degree of latitude: well over track_min_move_meters
@@ -68,8 +77,8 @@ BOOST_AUTO_TEST_CASE(changes_since_returns_only_new)
 {
     MapStore store(config());
     const auto t0 = MapStore::Clock::now();
-    BOOST_CHECK(store.add_fix(fix("auv", 41, -70), t0));
-    BOOST_CHECK(store.add_fix(fix("usv", 42, -71), t0));
+    BOOST_CHECK(store.update(fix("auv", 41, -70), t0));
+    BOOST_CHECK(store.update(fix("usv", 42, -71), t0));
 
     std::vector<MapStore::Change> changes;
     const auto seq = store.changes_since(0, changes);
@@ -81,7 +90,7 @@ BOOST_AUTO_TEST_CASE(changes_since_returns_only_new)
     BOOST_CHECK_EQUAL(store.changes_since(seq, changes), seq);
     BOOST_CHECK(changes.empty());
 
-    store.add_fix(fix("usv", 42 + step, -71), t0 + 1s);
+    store.update(fix("usv", 42 + step, -71), t0 + 1s);
     const auto seq2 = store.changes_since(seq, changes);
     BOOST_CHECK_GT(seq2, seq);
     BOOST_REQUIRE_EQUAL(changes.size(), 1u);
@@ -101,7 +110,7 @@ BOOST_AUTO_TEST_CASE(late_session_gets_history)
     std::uint64_t early_seq = 0;
     for (int i = 0; i < 10; ++i)
     {
-        store.add_fix(fix("auv", 41 + i * step, -70), t0 + i * 1s);
+        store.update(fix("auv", 41 + i * step, -70), t0 + i * 1s);
         std::vector<MapStore::Change> changes;
         early_seq = store.changes_since(early_seq, changes);
         for (const auto& c : changes)
@@ -121,17 +130,17 @@ BOOST_AUTO_TEST_CASE(late_session_gets_history)
 BOOST_AUTO_TEST_CASE(invalid_positions_ignored)
 {
     MapStore store(config());
-    BOOST_CHECK(!store.add_fix(fix("nan_vehicle", NAN, NAN)));
-    BOOST_CHECK(!store.add_fix(fix("nan_vehicle", 41, NAN)));
-    BOOST_CHECK(!store.add_fix(fix("pole", 91, 0)));
-    BOOST_CHECK(!store.add_fix(fix("inf", INFINITY, 0)));
+    BOOST_CHECK(!store.update(fix("nan_vehicle", NAN, NAN)));
+    BOOST_CHECK(!store.update(fix("nan_vehicle", 41, NAN)));
+    BOOST_CHECK(!store.update(fix("pole", 91, 0)));
+    BOOST_CHECK(!store.update(fix("inf", INFINITY, 0)));
 
     std::vector<MapStore::Change> changes;
     BOOST_CHECK_EQUAL(store.changes_since(0, changes), 0u);
     BOOST_CHECK(changes.empty());
 
     // a valid fix afterwards is kept as usual
-    BOOST_CHECK(store.add_fix(fix("nan_vehicle", 41, -70)));
+    BOOST_CHECK(store.update(fix("nan_vehicle", 41, -70)));
     store.changes_since(0, changes);
     BOOST_CHECK_EQUAL(changes.size(), 1u);
 }
@@ -142,13 +151,13 @@ BOOST_AUTO_TEST_CASE(min_move_threshold)
 {
     MapStore store(config());
     const auto t0 = MapStore::Clock::now();
-    store.add_fix(fix("auv", 41, -70), t0);
+    store.update(fix("auv", 41, -70), t0);
     std::vector<MapStore::Change> changes;
     const auto seq = store.changes_since(0, changes);
 
     auto still = fix("auv", 41 + 1e-7, -70); // about 1 cm
-    still.heading = 90;
-    store.add_fix(still, t0 + 1s);
+    still.values[MapAttribute::HEADING] = 90;
+    store.update(still, t0 + 1s);
 
     changes.clear();
     store.changes_since(seq, changes);
@@ -166,7 +175,7 @@ BOOST_AUTO_TEST_CASE(track_length_cap)
 {
     MapStore store(config(3));
     const auto t0 = MapStore::Clock::now();
-    for (int i = 0; i < 5; ++i) store.add_fix(fix("auv", 41 + i * step, -70), t0 + i * 1s);
+    for (int i = 0; i < 5; ++i) store.update(fix("auv", 41 + i * step, -70), t0 + i * 1s);
 
     std::vector<MapStore::Change> changes;
     store.changes_since(0, changes);
@@ -181,11 +190,11 @@ BOOST_AUTO_TEST_CASE(history_trim)
 {
     MapStore store(config(5000, 60));
     const auto t0 = MapStore::Clock::now();
-    store.add_fix(fix("auv", 41, -70), t0);
-    store.add_fix(fix("auv", 41 + step, -70), t0 + 30s);
-    store.add_fix(fix("quiet", 42, -70), t0);
+    store.update(fix("auv", 41, -70), t0);
+    store.update(fix("auv", 41 + step, -70), t0 + 30s);
+    store.update(fix("quiet", 42, -70), t0);
 
-    store.add_fix(fix("auv", 41 + 2 * step, -70), t0 + 75s); // drops the point at t0
+    store.update(fix("auv", 41 + 2 * step, -70), t0 + 75s); // drops the point at t0
 
     std::vector<MapStore::Change> changes;
     store.changes_since(0, changes);
@@ -201,9 +210,83 @@ BOOST_AUTO_TEST_CASE(history_trim)
     BOOST_CHECK_EQUAL(changes[1].fix.name, "quiet");
 
     MapStore keep_all(config(5000, 0));
-    keep_all.add_fix(fix("auv", 41, -70), t0);
+    keep_all.update(fix("auv", 41, -70), t0);
     keep_all.trim(t0 + 24h);
     changes.clear();
     keep_all.changes_since(0, changes);
     BOOST_CHECK_EQUAL(changes[0].new_points.size(), 1u);
+}
+
+// A source without positions (e.g. a helm's status) only adds attributes. Before the vehicle's
+// first position nothing is shown, but the attributes are kept and arrive with that position.
+BOOST_AUTO_TEST_CASE(status_before_position)
+{
+    MapStore store(config());
+    const auto t0 = MapStore::Clock::now();
+    BOOST_CHECK(store.update(status("auv", "Mode", "SURVEY"), t0));
+
+    std::vector<MapStore::Change> changes;
+    BOOST_CHECK_EQUAL(store.changes_since(0, changes), 0u);
+    BOOST_CHECK(changes.empty());
+
+    store.update(fix("auv", 41, -70), t0 + 1s);
+    store.changes_since(0, changes);
+    BOOST_REQUIRE_EQUAL(changes.size(), 1u);
+    BOOST_CHECK_EQUAL(changes[0].fix.columns.at("Mode"), "SURVEY");
+}
+
+// After the first position, a status update reaches sessions as a change of that vehicle, with
+// no new track point and without resetting the age of its position. An empty text removes the
+// column's value, and the position source's own attributes are kept.
+BOOST_AUTO_TEST_CASE(status_after_position)
+{
+    MapStore store(config());
+    const auto t0 = MapStore::Clock::now();
+    auto f = fix("auv", 41, -70);
+    f.values[MapAttribute::HEADING] = 45;
+    store.update(f, t0);
+    std::vector<MapStore::Change> changes;
+    const auto seq = store.changes_since(0, changes);
+
+    store.update(status("auv", "Mode", "SURVEY"), t0 + 10s);
+    changes.clear();
+    store.changes_since(seq, changes);
+    BOOST_REQUIRE_EQUAL(changes.size(), 1u);
+    BOOST_CHECK(changes[0].new_points.empty());
+    BOOST_CHECK(changes[0].received == t0);
+    BOOST_CHECK_EQUAL(changes[0].fix.heading, 45);
+    BOOST_CHECK_EQUAL(changes[0].fix.columns.at("Mode"), "SURVEY");
+
+    store.update(status("auv", "Mode", ""), t0 + 11s);
+    changes.clear();
+    store.changes_since(0, changes);
+    BOOST_CHECK(!changes[0].fix.columns.count("Mode"));
+}
+
+// A source that maps an attribute its message leaves unset (NaN) makes it unknown, rather than
+// leaving an older value standing; one that does not map it leaves it alone. Layers come only
+// from sources that give positions.
+BOOST_AUTO_TEST_CASE(mapped_attributes_replace)
+{
+    MapStore store(config());
+    auto f = fix("auv", 41, -70);
+    f.values[MapAttribute::HEADING] = 45;
+    f.values[MapAttribute::DEPTH] = 10;
+    f.layer = "Contacts";
+    store.update(f);
+
+    auto g = fix("auv", 41 + step, -70);
+    g.values[MapAttribute::HEADING] = NAN;
+    store.update(g);
+
+    auto s = status("auv", "Mode", "PARK");
+    s.layer = "Elsewhere";
+    store.update(s);
+
+    std::vector<MapStore::Change> changes;
+    store.changes_since(0, changes);
+    BOOST_REQUIRE_EQUAL(changes.size(), 1u);
+    BOOST_CHECK(std::isnan(changes[0].fix.heading));
+    BOOST_CHECK_EQUAL(changes[0].fix.depth, 10);
+    BOOST_CHECK_EQUAL(changes[0].fix.layer, "Contacts");
 }

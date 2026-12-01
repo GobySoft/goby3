@@ -30,9 +30,10 @@
 #include <deque>   // for deque
 #include <map>     // for map
 #include <mutex>   // for mutex
-#include <set>     // for set
-#include <string>  // for string
-#include <vector>  // for vector
+#include <optional> // for optional
+#include <set>      // for set
+#include <string>   // for string
+#include <vector>   // for vector
 
 #include "goby/middleware/protobuf/frontseat_data.pb.h" // for VehicleType
 #include "goby/zeromq/protobuf/liaison_config.pb.h"     // for ProtobufMapConfig
@@ -56,8 +57,50 @@ struct VehicleFix
     double altitude{NAN}; // m
     double x{NAN};        // m, local
     double y{NAN};        // m, local
+    // uncertainty ellipse: semi-axes (m) and the major axis' bearing (degrees)
+    double ellipse_major{NAN};
+    double ellipse_minor{NAN};
+    double ellipse_orientation{NAN};
     goby::middleware::frontseat::protobuf::VehicleType type{
         goby::middleware::frontseat::protobuf::UNKNOWN};
+    std::string layer{"Vehicles"};
+    // configured columns: header to text
+    std::map<std::string, std::string> columns;
+};
+
+enum class MapAttribute
+{
+    LAT,
+    LON,
+    X,
+    Y,
+    HEADING,
+    SPEED,
+    DEPTH,
+    PITCH,
+    ROLL,
+    ALTITUDE,
+    ELLIPSE_MAJOR,
+    ELLIPSE_MINOR,
+    ELLIPSE_ORIENTATION
+};
+
+/// What one message says about one vehicle: only the attributes its source maps
+struct EntityUpdate
+{
+    std::string name;
+    // NaN where the message did not set a mapped attribute
+    std::map<MapAttribute, double> values;
+    std::optional<goby::middleware::frontseat::protobuf::VehicleType> type;
+    // only from sources that give positions
+    std::optional<std::string> layer;
+    // empty text where the message did not set a mapped column
+    std::map<std::string, std::string> columns;
+
+    bool has_position() const
+    {
+        return values.count(MapAttribute::LAT) && values.count(MapAttribute::LON);
+    }
 };
 
 /// Positions from every source, kept once per goby_liaison and shared by every browser session,
@@ -85,8 +128,15 @@ class MapStore
 
     explicit MapStore(const protobuf::ProtobufMapConfig& cfg);
 
-    /// \return false if the fix was ignored (no valid position)
-    bool add_fix(const VehicleFix& fix, Clock::time_point received = Clock::now());
+    /// Merges the update into its vehicle. An update with a position moves the vehicle and may add
+    /// a track point; one without only changes the attributes it maps, and is kept until the
+    /// vehicle's first position.
+    /// \return false if the update was ignored (an invalid position)
+    bool update(const EntityUpdate& update, Clock::time_point received = Clock::now());
+
+    /// Problems with the configured sources, for the Map tab to show
+    void add_problem(const std::string& problem);
+    std::vector<std::string> problems() const;
 
     /// Every vehicle whose fix changed after sequence number `after` (0 for all), with its kept
     /// track points newer than `after`.
@@ -100,6 +150,7 @@ class MapStore
     struct Vehicle
     {
         VehicleFix fix;
+        bool has_position{false};
         Clock::time_point received;
         std::uint64_t fix_seq{0};
         std::deque<TrackPoint> track;
@@ -116,6 +167,7 @@ class MapStore
     std::uint64_t seq_{0};
     std::map<std::string, Vehicle> vehicles_;
     std::set<std::string> invalid_fix_warned_;
+    std::vector<std::string> problems_;
 };
 
 } // namespace zeromq

@@ -1,0 +1,34 @@
+syntax = "proto2";
+
+package goby.test.zeromq.liaison;
+
+// stands in for a message Liaison is not compiled with, such as a sonar contact
+message Contact
+{
+    optional string name = 1;
+    optional double x = 2;
+    optional double y = 3;
+    optional double z = 4;
+    optional double course = 5;
+    optional double speed = 6;
+    enum Kind
+    {
+        AUV = 1;
+        SHIP = 2;
+        DOLPHIN = 3;
+    }
+    optional Kind kind = 7;
+    optional bool self = 8;
+    message Status
+    {
+        optional string mode = 1;
+        optional int32 count = 2;
+        optional double battery = 3;
+    }
+    optional Status status = 9;
+    repeated double history = 10;
+    optional double semi_major = 11;
+    optional double semi_minor = 12;
+    optional double orientation = 13;
+    optional int32 type_number = 14;
+}

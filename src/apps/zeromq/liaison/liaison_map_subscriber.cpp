@@ -21,17 +21,16 @@
 // You should have received a copy of the GNU General Public License
 // along with Goby.  If not, see <http://www.gnu.org/licenses/>.
 
-#include <functional> // for function
 #include <regex>      // for regex_replace
 #include <string>     // for string
 
-#include "goby/middleware/frontseat/groups.h"           // for node_status
-#include "goby/middleware/gpsd/groups.h"                // for tpv
-#include "goby/middleware/marshalling/interface.h"      // for MarshallingScheme
-#include "goby/middleware/protobuf/frontseat_data.pb.h" // for NodeStatus
-#include "goby/middleware/protobuf/gpsd.pb.h"           // for TimePositionVelocity
-#include "goby/util/debug_logger/flex_ostream.h"        // for glog
+#include <dccl/dynamic_protobuf_manager.h> // for DynamicProtobufManager
 
+#include "goby/middleware/marshalling/interface.h" // for MarshallingScheme
+#include "goby/util/debug_logger/flex_ostream.h"   // for glog
+#include "goby/util/geodesy.h"                     // for UTMGeodesy
+
+#include "liaison_map_source.h"
 #include "liaison_map_subscriber.h"
 
 using goby::glog;
@@ -92,6 +91,11 @@ goby::apps::zeromq::MapSubscriber::Thread::Thread(const protobuf::LiaisonConfig&
                                                   std::shared_ptr<MapStore> store)
     : goby::zeromq::SimpleThread<protobuf::LiaisonConfig>(cfg, 1.0), store_(std::move(store))
 {
+    if (cfg.app().has_geodesy())
+        geodesy_ = std::make_unique<goby::util::UTMGeodesy>(goby::util::UTMGeodesy::LatLonPoint{
+            cfg.app().geodesy().lat_origin() * boost::units::degree::degrees,
+            cfg.app().geodesy().lon_origin() * boost::units::degree::degrees});
+
     if (cfg.pb_map_config().source_size() == 0)
     {
         Source node_status;
@@ -103,75 +107,36 @@ goby::apps::zeromq::MapSubscriber::Thread::Thread(const protobuf::LiaisonConfig&
 
 void goby::apps::zeromq::MapSubscriber::Thread::subscribe(const Source& source)
 {
-    using goby::middleware::frontseat::protobuf::NodeStatus;
-    using goby::middleware::protobuf::gpsd::TimePositionVelocity;
-
-    const std::string default_name =
-        source.has_name_override() ? source.name_override() : cfg().interprocess().platform();
-
-    std::string type, group;
-    std::function<void(const std::vector<unsigned char>&)> parse;
-    switch (source.kind())
+    std::unique_ptr<MapSource> map_source;
+    try
     {
-        case Source::NODE_STATUS:
-            type = NodeStatus::descriptor()->full_name();
-            group = std::string(goby::middleware::frontseat::groups::node_status);
-            parse = [store = store_, default_name](const std::vector<unsigned char>& data)
-            {
-                NodeStatus status;
-                if (!status.ParseFromArray(data.data(), data.size()))
-                    return;
-
-                VehicleFix fix;
-                fix.name = status.name().empty() ? default_name : status.name();
-                fix.lat = status.global_fix().lat();
-                fix.lon = status.global_fix().lon();
-                fix.depth = status.global_fix().depth();
-                if (status.global_fix().has_altitude())
-                    fix.altitude = status.global_fix().altitude();
-                if (status.has_local_fix())
-                {
-                    fix.x = status.local_fix().x();
-                    fix.y = status.local_fix().y();
-                }
-                if (status.pose().has_heading())
-                    fix.heading = status.pose().heading();
-                if (status.pose().has_pitch())
-                    fix.pitch = status.pose().pitch();
-                if (status.pose().has_roll())
-                    fix.roll = status.pose().roll();
-                fix.speed = status.speed().over_ground();
-                fix.type = status.type();
-                store->add_fix(fix);
-            };
-            break;
-
-        case Source::GPSD_TPV:
-            type = TimePositionVelocity::descriptor()->full_name();
-            group = std::string(goby::middleware::groups::gpsd::tpv);
-            parse = [store = store_, default_name](const std::vector<unsigned char>& data)
-            {
-                TimePositionVelocity tpv;
-                if (!tpv.ParseFromArray(data.data(), data.size()) || !tpv.has_location() ||
-                    (tpv.has_mode() && tpv.mode() < TimePositionVelocity::Mode2D))
-                    return;
-
-                VehicleFix fix;
-                fix.name = default_name;
-                fix.lat = tpv.location().lat();
-                fix.lon = tpv.location().lon();
-                if (tpv.has_track())
-                    fix.heading = tpv.track();
-                if (tpv.has_speed())
-                    fix.speed = tpv.speed();
-                store->add_fix(fix);
-            };
-            break;
+        map_source =
+            std::make_unique<MapSource>(source, cfg().interprocess().platform(), geodesy_.get());
+    }
+    catch (const std::exception& e)
+    {
+        glog.is_warn() && glog << "Liaison Map: ignoring a source: " << e.what() << std::endl;
+        store_->add_problem(std::string("Ignoring a source: ") + e.what());
+        return;
     }
 
+    auto message = dccl::DynamicProtobufManager::new_protobuf_message<
+        std::shared_ptr<google::protobuf::Message>>(map_source->type());
+    std::shared_ptr<const MapSource> decoder(std::move(map_source));
+
     subscriptions_.push_back(interprocess().subscribe_regex(
-        [parse](const std::vector<unsigned char>& data, int /*scheme*/, const std::string& /*type*/,
-                const goby::middleware::Group& /*group*/) { parse(data); },
-        {goby::middleware::MarshallingScheme::PROTOBUF}, exact_regex(type),
-        source.has_group_regex() ? source.group_regex() : exact_regex(group)));
+        [this, decoder, message](const std::vector<unsigned char>& data, int /*scheme*/,
+                                 const std::string& /*type*/,
+                                 const goby::middleware::Group& /*group*/)
+        {
+            message->Clear();
+            EntityUpdate update;
+            if (message->ParseFromArray(data.data(), data.size()) &&
+                decoder->decode(*message, update))
+                store_->update(update);
+        },
+        {goby::middleware::MarshallingScheme::PROTOBUF}, exact_regex(decoder->type()),
+        decoder->group_regex()));
 }
+
+goby::apps::zeromq::MapSubscriber::Thread::~Thread() = default;
