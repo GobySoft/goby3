@@ -16,6 +16,7 @@
 
 ### Bugs
 
+- The HTML documentation renders formulas as images rather than loading MathJax from a CDN ([#478](https://github.com/GobySoft/goby3/issues/478)).
 - Fixed a Julia task that subscribed twice to an INTERTHREAD group receiving each message twice per callback, and one full INTERTHREAD subscription stalling every other group ([#485](https://github.com/GobySoft/goby3/issues/485)).
 
 ## Version 3.7.0
