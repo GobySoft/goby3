@@ -608,13 +608,14 @@ jobs:
           # build_julia and the conformance test are requested explicitly rather than left to
           # autodetection or their default, so that a missing piece fails the job instead of
           # quietly dropping the tests from it. This is the only job that runs the conformance
-          # test, which is why it is off by default everywhere else.
-          command: mkdir -p build && cd build && cmake -Denable_testing=ON -Dbuild_julia=ON -Dbuild_zeromq=ON -Dbuild_python=OFF -Denable_interface_conformance_test=ON -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache .. && cmake --build . -- -j4
+          # test, which is why it is off by default everywhere else. Only the Julia test app and
+          # what it links are built: amd64-resolute-build builds and tests the rest.
+          command: mkdir -p build && cd build && cmake -Denable_testing=ON -Dbuild_julia=ON -Dbuild_zeromq=ON -Dbuild_python=OFF -Denable_interface_conformance_test=ON -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache .. && cmake --build . --target goby_test_julia_app -- -j4
       - run:
           name: Check that the Julia tests are registered
           command: |
             cd build
-            for _test in goby_test_julia_app goby_test_interface_conformance; do
+            for _test in goby_test_julia_app goby_test_julia_interthread goby_test_interface_conformance; do
               if ! ctest -N -R "^${_test}$" | grep -q "${_test}"; then
                 echo "${_test} is not registered: it would be silently skipped"
                 exit 1
@@ -622,7 +623,9 @@ jobs:
             done
       - run: *run-ccache-finish
       - save_cache: *save-ccache
-      - run: *run-tests
+      - run:
+          name: Run the Julia tests
+          command: cd build && ctest --output-on-failure -R '^goby_test_(julia_app|julia_interthread|interface_conformance)$'
       - save_cache:
           # after the tests, so the depot holds what they add and precompile
           key: julia-v1-{{ checksum "/tmp/julia-version" }}
