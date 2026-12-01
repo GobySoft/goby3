@@ -381,7 +381,18 @@ message ProtobufMapConfig
             "overlays. Converting needs GDAL's ogr2ogr on the PATH"
     ];
 
-    optional int32 map_height = 30 [default = 600];
+    optional int32 map_height = 30 [
+        default = 600,
+        (goby.field).description =
+            "Height of the map in pixels until the viewer drags it to another, which "
+            "the browser remembers"
+    ];
+    optional bool map_fill_window = 31 [
+        default = false,
+        (goby.field).description =
+            "Start with the map fitted to the window (as Expand does), until the "
+            "viewer changes it"
+    ];
 }
 
 message NetworkAckSet

@@ -32,6 +32,7 @@
 #include <functional> // for function
 #include <map>        // for map
 #include <memory>     // for shared_ptr
+#include <set>        // for set
 #include <string>     // for string
 #include <utility>    // for pair
 #include <vector>     // for vector
@@ -146,6 +147,7 @@ class LiaisonMap : public goby::zeromq::LiaisonContainerWithComms<LiaisonMap, Ma
 
     void create_map();
     void create_controls(Wt::WContainerWidget* parent);
+    std::string map_size_js() const;
     void create_vehicle_list(Wt::WContainerWidget* parent);
     std::string layer_control_js() const;
     std::string tile_layers_js() const;
@@ -186,6 +188,11 @@ class LiaisonMap : public goby::zeromq::LiaisonContainerWithComms<LiaisonMap, Ma
     std::chrono::steady_clock::time_point last_trail_age_;
     std::string followed_;
 
+    Wt::WContainerWidget* map_panel_{nullptr};
+    Wt::WContainerWidget* map_frame_{nullptr};
+    Wt::WContainerWidget* map_resize_handle_{nullptr};
+    Wt::WPushButton* expand_button_{nullptr};
+    Wt::WPushButton* fullscreen_button_{nullptr};
     Wt::WLeafletMap* map_{nullptr};
     std::string js_setup_;
     Wt::WTable* vehicle_table_{nullptr};
@@ -201,6 +208,7 @@ class LiaisonMap : public goby::zeromq::LiaisonContainerWithComms<LiaisonMap, Ma
     std::vector<std::shared_ptr<Wt::WFileResource>> enc_resources_;
 
     std::map<std::string, Vehicle> vehicles_;
+    std::set<std::string> invalid_fix_warned_;
 
     Wt::WTimer map_timer_;
     Wt::JSignal<> user_drag_;
