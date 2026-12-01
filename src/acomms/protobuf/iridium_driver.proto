@@ -55,6 +55,9 @@ message Config
     // send AT*F on shutdown so that the modem can safely have its power removed
     // afterwards. The modem stops responding to commands until it is power cycled.
     optional bool flush_eeprom_on_shutdown = 22 [default = false];
+    // wait this long for a reply to +CSQ before sending it again; the modem may take up
+    // to 10 seconds to answer
+    optional int32 csq_timeout = 23 [default = 15];  // seconds
 }
 
 extend goby.acomms.protobuf.DriverConfig
