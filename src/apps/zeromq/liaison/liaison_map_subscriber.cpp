@@ -186,20 +186,24 @@ void goby::apps::zeromq::MapSubscriber::Thread::publish(const MapOutbox::Request
     values["TIME"] = buffer;
     values["PLATFORM"] = cfg().interprocess().platform();
     // positions are worked out here, where the datum is, rather than in the browser
-    if (geodesy_ && values.count("LAT") && values.count("LON"))
+    auto add_xy = [this, &buffer](ActionValues& v)
     {
-        const auto xy =
-            geodesy_->convert({std::stod(values["LAT"]) * boost::units::degree::degrees,
-                               std::stod(values["LON"]) * boost::units::degree::degrees});
+        if (!geodesy_ || !v.count("LAT") || !v.count("LON"))
+            return;
+        const auto xy = geodesy_->convert({std::stod(v["LAT"]) * boost::units::degree::degrees,
+                                           std::stod(v["LON"]) * boost::units::degree::degrees});
         std::snprintf(buffer, sizeof(buffer), "%.2f", xy.x.value());
-        values["XPOS"] = buffer;
+        v["XPOS"] = buffer;
         std::snprintf(buffer, sizeof(buffer), "%.2f", xy.y.value());
-        values["YPOS"] = buffer;
-    }
+        v["YPOS"] = buffer;
+    };
+    add_xy(values);
+    auto points = request.points;
+    for (auto& point : points) add_xy(point);
 
     try
     {
-        for (const auto& publication : action.fill(values))
+        for (const auto& publication : action.fill(values, points))
         {
             glog.is_verbose() && glog << "Liaison Map: action \"" << action.cfg().label()
                                       << "\" publishing on " << publication.group << ": "

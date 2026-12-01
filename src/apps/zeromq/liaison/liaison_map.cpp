@@ -652,10 +652,64 @@ void goby::apps::zeromq::LiaisonMap::create_action_buttons(Wt::WContainerWidget*
         button->addStyleClass("map-action");
         button->clicked().connect([this, i]() { request_action(i, {}); });
     }
+    if (uses_route())
+    {
+        if (!buttons)
+        {
+            buttons = parent->addNew<Wt::WContainerWidget>();
+            buttons->setStyleClass("map-actions");
+        }
+        auto* undo = buttons->addNew<Wt::WPushButton>("Undo point");
+        undo->addStyleClass("map-route-undo");
+        undo->clicked().connect([this]() { change_route(std::nullopt, false); });
+        auto* clear = buttons->addNew<Wt::WPushButton>("Clear route");
+        clear->addStyleClass("map-route-clear");
+        clear->clicked().connect([this]() { change_route(std::nullopt, true); });
+        route_status_ = buttons->addNew<Wt::WText>();
+        route_status_->setStyleClass("map-route-status");
+        change_route(std::nullopt, true);
+    }
     if (buttons || map_cfg_.action_size() > 0)
     {
         action_status_ = (buttons ? buttons : parent)->addNew<Wt::WText>();
         action_status_->setStyleClass("map-action-status");
+    }
+}
+
+bool goby::apps::zeromq::LiaisonMap::uses_route() const
+{
+    const auto disabled = outbox_->disabled();
+    for (int i = 0, n = map_cfg_.action_size(); i < n; ++i)
+        if (!disabled.count(i) && MapAction::uses_route(map_cfg_.action(i)))
+            return true;
+    return false;
+}
+
+void goby::apps::zeromq::LiaisonMap::change_route(std::optional<std::pair<double, double>> add,
+                                                  bool clear)
+{
+    if (clear)
+        route_.clear();
+    else if (add)
+        route_.push_back(*add);
+    else if (!route_.empty())
+        route_.pop_back();
+
+    if (route_status_)
+        route_status_->setText(route_.empty() ? "Route: right-click the map to add points"
+                                              : "Route: " + std::to_string(route_.size()) +
+                                                    (route_.size() == 1 ? " point" : " points"));
+    if (map_)
+    {
+        Wt::Json::Array points;
+        for (const auto& [lat, lon] : route_)
+        {
+            Wt::Json::Array ll;
+            ll.push_back(Wt::Json::Value(lat));
+            ll.push_back(Wt::Json::Value(lon));
+            points.push_back(Wt::Json::Value(std::move(ll)));
+        }
+        run_map_js("m.gobyRoute(" + Wt::Json::serialize(points, 0) + ");");
     }
 }
 
@@ -676,6 +730,7 @@ std::string goby::apps::zeromq::LiaisonMap::menus_json() const
             .push_back(Wt::Json::Value(std::move(item)));
     }
     Wt::Json::Object menus;
+    menus["route"] = Wt::Json::Value(uses_route());
     menus["map"] = Wt::Json::Value(std::move(map_menu));
     menus["entity"] = Wt::Json::Value(std::move(entity_menu));
     return Wt::Json::serialize(menus, 0);
@@ -685,6 +740,14 @@ void goby::apps::zeromq::LiaisonMap::handle_menu_action(int action, double lat, 
                                                         const std::string& name)
 {
     using Action = protobuf::ProtobufMapConfig::Action;
+    // the menu's Add to route
+    if (action == -1)
+    {
+        if (uses_route() && std::isfinite(lat) && std::isfinite(lon) && std::abs(lat) <= 90)
+            change_route(std::make_pair(lat, lon), false);
+        return;
+    }
+
     // values from the browser are checked against what this action and session allow
     if (action < 0 || action >= map_cfg_.action_size() || outbox_->disabled().count(action))
         return;
@@ -746,7 +809,27 @@ void goby::apps::zeromq::LiaisonMap::request_action(int action, ActionValues val
 
 void goby::apps::zeromq::LiaisonMap::send_action(int action, ActionValues values)
 {
-    outbox_->post({action, std::move(values)});
+    std::vector<ActionValues> points;
+    if (MapAction::uses_route(map_cfg_.action(action)))
+    {
+        if (route_.empty())
+        {
+            if (action_status_)
+                action_status_->setText("Add points to the route first (right-click the map)");
+            return;
+        }
+        char buffer[32];
+        for (const auto& [lat, lon] : route_)
+        {
+            ActionValues point;
+            std::snprintf(buffer, sizeof(buffer), "%.8f", lat);
+            point["LAT"] = buffer;
+            std::snprintf(buffer, sizeof(buffer), "%.8f", lon);
+            point["LON"] = buffer;
+            points.push_back(std::move(point));
+        }
+    }
+    outbox_->post({action, std::move(values), std::move(points)});
     if (action_status_)
     {
         char time[16];

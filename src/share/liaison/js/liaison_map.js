@@ -21,6 +21,7 @@
         installFeatures(m);
         installReadout(m, opts.datum);
         installMenus(m, opts.menus, opts.onAction);
+        installRoute(m);
         installEnc(m);
         // panning programmatically also moves the map, so only a drag means the viewer took over
         m.on('dragstart', opts.onDrag);
@@ -336,8 +337,10 @@
     // Right-click menus of configured actions: the map's (at the point clicked) and a vehicle's
     // (the marker names it). Where there is no menu the browser keeps its own.
     function installMenus(m, menus, onAction) {
-        if (!menus || (!menus.map.length && !menus.entity.length))
+        if (!menus || (!menus.map.length && !menus.entity.length && !menus.route))
             return;
+        // the route's own entry; the server takes action -1 as adding the point to it
+        var mapItems = (menus.route ? [{ i: -1, label: 'Add to route' }] : []).concat(menus.map);
         var container = m.getContainer(), menu = null;
         var close = function () {
             if (menu) {
@@ -348,7 +351,7 @@
         container.addEventListener('contextmenu', function (e) {
             var vehicle = e.target.closest && e.target.closest('.map-vehicle');
             var name = vehicle ? vehicle.getAttribute('data-goby-name') || '' : '';
-            var items = name ? menus.entity : menus.map;
+            var items = name ? menus.entity : mapItems;
             if (!items.length)
                 return;
             e.preventDefault();
@@ -378,6 +381,29 @@
             if (e.key === 'Escape')
                 close();
         });
+    }
+
+    // The route built for actions that use $(POINTS): numbered points joined by a dashed line
+    function installRoute(m) {
+        m.gobyRoute = function (points) {
+            if (m.gobyRouteLayer)
+                m.removeLayer(m.gobyRouteLayer);
+            var group = L.layerGroup();
+            if (points.length > 1)
+                group.addLayer(L.polyline(points, {
+                    color: '#7a1fa2', weight: 2, dashArray: '6 4', interactive: false,
+                    className: 'map-route'
+                }));
+            points.forEach(function (ll, i) {
+                group.addLayer(L.circleMarker(ll, {
+                    radius: 5, color: '#fff', weight: 1.5, fillColor: '#7a1fa2', fillOpacity: 1,
+                    interactive: false, className: 'map-route-point'
+                }).bindTooltip(String(i + 1), {
+                    permanent: true, direction: 'right', className: 'map-feature-label'
+                }));
+            });
+            m.gobyRouteLayer = group.addTo(m);
+        };
     }
 
     // A simplified chart: depth areas shaded by their shallow limit, land, contours, soundings
