@@ -27,7 +27,7 @@
 - The Map tab takes positions and list columns from any message through a `MAPPED` source's field paths, in lat/lon or local x/y. Each source has its own layer (e.g. Contacts), symbols follow the vehicle type, `style` rules set colour, symbol or hide vehicles, and uncertainty ellipses are drawn ([#495](https://github.com/GobySoft/goby3/pull/495)).
 - Added `goby.middleware.protobuf.map.Feature` on `goby::middleware::map::feature`: points, paths, circles, ellipses, rays and images, in lat/lon, x/y on the datum or relative to a vehicle, replaced by id and erased or expired. The Map tab draws them, and the `feature` and `grid` options draw configured ones and a local x/y grid; the cursor's x/y is shown with `app.geodesy` ([#496](https://github.com/GobySoft/goby3/pull/496)).
 - The Map tab's `action`s add buttons and right-click menu entries (on the map or a vehicle) that publish configured messages, with the point or vehicle clicked filled in as `$(LAT)`, `$(LON)`, `$(XPOS)`, `$(YPOS)` and `$(NAME)`; `confirm` asks first ([#498](https://github.com/GobySoft/goby3/pull/498)).
-- A Map action whose `value` uses `$(POINTS)` sends a route built by right-clicking the map (Add to route, Undo point, Clear route), each point written with the publish's `point` template and joined by `point_separator` ([#482](https://github.com/GobySoft/goby3/issues/482)).
+- A Map action whose `value` uses `$(POINTS)` sends a route built by right-clicking the map (Add to route, Undo point, Clear route), each point written with the publish's `point` template and joined by `point_separator` ([#502](https://github.com/GobySoft/goby3/pull/502)).
 
 ### Documentation
 
