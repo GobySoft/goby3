@@ -1,4 +1,5 @@
 include(../../middleware/middleware_interprocess_forwarder/test.cmake)
 create_middleware_interprocess_forwarder_test(udpm "")
-# on the default multicast address and port, so it hears the other udpm tests that use them
-set_property(TEST goby_test_middleware_interprocess_forwarder_udpm APPEND PROPERTY RESOURCE_LOCK udpm_default_port)
+# Alone: it shares the default multicast address and port with the other udpm tests, and
+# multicast drops datagrams when the receiver is starved of CPU, while the test needs every one.
+set_tests_properties(goby_test_middleware_interprocess_forwarder_udpm PROPERTIES RUN_SERIAL TRUE)
