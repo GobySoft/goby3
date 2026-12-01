@@ -31,6 +31,7 @@
 
 - Fixed a position with a NaN latitude or longitude stopping the Liaison Map tab from updating; such positions are now ignored ([#481](https://github.com/GobySoft/goby3/issues/481)).
 - `goby_liaison` opens the tab a URL names (e.g. `http://host:port/map`) instead of always the first tab ([#490](https://github.com/GobySoft/goby3/pull/490)).
+- Fixed the Liaison Commander intermittently dropping a field's edit (most often when moving between fields with Tab) when the edit reached Liaison in the same request as the periodic update of the message's time field.
 - Fixed the Liaison Commander's incoming messages (acks, expiries and `notify_subscribe` messages) being clipped to nothing in the bottom-left panel with Wt 4.13.
 - Fixed a Julia task that subscribed twice to an INTERTHREAD group receiving each message twice per callback, and one full INTERTHREAD subscription stalling every other group ([#485](https://github.com/GobySoft/goby3/issues/485)).
 

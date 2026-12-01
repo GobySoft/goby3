@@ -331,7 +331,7 @@ void goby::apps::zeromq::LiaisonCommander::loop()
         for (auto it = current_command->time_fields_.begin(),
                   end = current_command->time_fields_.end();
              it != end; ++it)
-            current_command->set_time_field(it->first, it->second);
+            current_command->set_time_field(it->first, it->second.first, it->second.second);
     }
 
     if (current_command && (last_db_update_time_ > current_command->last_reload_time_))
@@ -1859,7 +1859,7 @@ void goby::apps::zeromq::LiaisonCommander::ControlsContainer::CommandContainer::
         break;
     }
 
-    dccl_default_value_field(value_field, field_desc);
+    dccl_default_value_field(value_field, message, field_desc);
     //    queue_default_value_field(value_field, field_desc);
 
     generate_field_info_box(value_field, field_desc);
@@ -2142,7 +2142,8 @@ goby::apps::zeromq::LiaisonCommander::ControlsContainer::CommandContainer::gener
 //}
 
 void goby::apps::zeromq::LiaisonCommander::ControlsContainer::CommandContainer::set_time_field(
-    WFormWidget* value_field, const google::protobuf::FieldDescriptor* field_desc)
+    WFormWidget* value_field, google::protobuf::Message* message,
+    const google::protobuf::FieldDescriptor* field_desc)
 {
     if (auto line_edit = dynamic_cast<WLineEdit*>(value_field))
     {
@@ -2185,7 +2186,9 @@ void goby::apps::zeromq::LiaisonCommander::ControlsContainer::CommandContainer::
         // don't update the dynamic fields after each automatic time update
         bool skip = skip_dynamic_conditions_update_;
         skip_dynamic_conditions_update_ = true;
-        line_edit->changed().emit();
+        // not changed().emit(): emitting a browser event signal here can drop another field's
+        // edit that arrives in the same request
+        handle_line_field_changed(message, field_desc, line_edit, -1);
         skip_dynamic_conditions_update_ = skip;
     }
 }
@@ -2231,6 +2234,7 @@ void goby::apps::zeromq::LiaisonCommander::ControlsContainer::CommandContainer::
 
 void goby::apps::zeromq::LiaisonCommander::ControlsContainer::CommandContainer::
     dccl_default_value_field(std::unique_ptr<Wt::WFormWidget>& value_field,
+                             google::protobuf::Message* message,
                              const google::protobuf::FieldDescriptor* field_desc)
 {
     const dccl::DCCLFieldOptions& options = field_desc->options().GetExtension(dccl::field);
@@ -2299,8 +2303,8 @@ void goby::apps::zeromq::LiaisonCommander::ControlsContainer::CommandContainer::
         options.codec() == "dccl.time")
     {
         value_field->setDisabled(true);
-        set_time_field(value_field.get(), field_desc);
-        time_fields_.insert(std::make_pair(value_field.get(), field_desc));
+        set_time_field(value_field.get(), message, field_desc);
+        time_fields_.insert(std::make_pair(value_field.get(), std::make_pair(message, field_desc)));
     }
 }
 
