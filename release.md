@@ -17,7 +17,7 @@
 ### Liaison
 
 - The Map tab's height can be dragged, and is remembered per browser. Expand fits the map to the window and Full screen fills the screen; `map_fill_window` starts the map fitted ([#491](https://github.com/GobySoft/goby3/pull/491)).
-- `goby_liaison` keeps the Map tab's positions from when it starts, so a page opened later shows earlier tracks and every browser shows the same; `history_seconds` sets how long track points are kept. The map's script is now `js/liaison_map.js` in the docroot.
+- `goby_liaison` keeps the Map tab's positions from when it starts, so a page opened later shows earlier tracks and every browser shows the same; `history_seconds` sets how long track points are kept. The map's script is now `js/liaison_map.js` in the docroot ([#492](https://github.com/GobySoft/goby3/pull/492)).
 
 ### Documentation
 
