@@ -25,7 +25,8 @@
 #ifndef GOBY_APPS_ZEROMQ_LIAISON_LIAISON_WT_THREAD_H
 #define GOBY_APPS_ZEROMQ_LIAISON_LIAISON_WT_THREAD_H
 
-#include <map> // for map
+#include <map>    // for map
+#include <memory> // for shared_ptr
 
 #include <Wt/WApplication.h> // for WApplication
 #include <Wt/WEnvironment.h> // for WEnvironment
@@ -50,10 +51,13 @@ namespace apps
 {
 namespace zeromq
 {
+class MapStore;
+
 class LiaisonWtThread : public Wt::WApplication
 {
   public:
-    LiaisonWtThread(const Wt::WEnvironment& env, protobuf::LiaisonConfig app_cfg);
+    LiaisonWtThread(const Wt::WEnvironment& env, protobuf::LiaisonConfig app_cfg,
+                    std::shared_ptr<const MapStore> map_store);
     ~LiaisonWtThread() override;
 
     LiaisonWtThread(const LiaisonWtThread&) = delete;
@@ -67,6 +71,7 @@ class LiaisonWtThread : public Wt::WApplication
   private:
     Wt::WMenu* menu_;
     protobuf::LiaisonConfig app_cfg_;
+    std::shared_ptr<const MapStore> map_store_;
 };
 } // namespace zeromq
 } // namespace apps

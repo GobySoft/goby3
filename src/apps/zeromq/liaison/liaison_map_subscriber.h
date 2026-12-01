@@ -1,0 +1,84 @@
+// Copyright 2026:
+//   GobySoft, LLC (2013-)
+//   Community contributors (see AUTHORS file)
+// File authors:
+//   Toby Schneider <toby@gobysoft.org>
+//
+//
+// This file is part of the Goby Underwater Autonomy Project Binaries
+// ("The Goby Binaries").
+//
+// The Goby Binaries are free software: you can redistribute them and/or modify
+// them under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 2 of the License, or
+// (at your option) any later version.
+//
+// The Goby Binaries are distributed in the hope that they will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Goby.  If not, see <http://www.gnu.org/licenses/>.
+
+#ifndef GOBY_APPS_ZEROMQ_LIAISON_LIAISON_MAP_SUBSCRIBER_H
+#define GOBY_APPS_ZEROMQ_LIAISON_LIAISON_MAP_SUBSCRIBER_H
+
+#include <atomic>    // for atomic
+#include <exception> // for exception_ptr
+#include <memory>    // for shared_ptr, unique_ptr
+#include <thread>    // for thread
+#include <vector>    // for vector
+
+#include "goby/zeromq/application/simple_thread.h"  // for SimpleThread
+#include "goby/zeromq/protobuf/liaison_config.pb.h" // for LiaisonConfig
+
+#include "liaison_map_store.h"
+
+namespace goby
+{
+namespace middleware
+{
+class SerializationSubscriptionRegex;
+} // namespace middleware
+
+namespace apps
+{
+namespace zeromq
+{
+/// Subscribes to the Map tab's position sources once for the whole goby_liaison, filling a MapStore
+class MapSubscriber
+{
+  public:
+    MapSubscriber(const protobuf::LiaisonConfig& cfg, std::shared_ptr<MapStore> store);
+    ~MapSubscriber();
+
+    MapSubscriber(const MapSubscriber&) = delete;
+    MapSubscriber& operator=(const MapSubscriber&) = delete;
+
+  private:
+    class Thread : public goby::zeromq::SimpleThread<protobuf::LiaisonConfig>
+    {
+      public:
+        Thread(const protobuf::LiaisonConfig& cfg, std::shared_ptr<MapStore> store);
+
+      private:
+        void loop() override { store_->trim(); }
+        void subscribe(const protobuf::ProtobufMapConfig::Source& source);
+
+      private:
+        std::shared_ptr<MapStore> store_;
+        std::vector<std::shared_ptr<goby::middleware::SerializationSubscriptionRegex>>
+            subscriptions_;
+    };
+
+    std::atomic<bool> alive_{true};
+    std::exception_ptr exception_;
+    std::thread thread_;
+};
+
+} // namespace zeromq
+} // namespace apps
+} // namespace goby
+
+#endif

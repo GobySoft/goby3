@@ -339,7 +339,14 @@ message ProtobufMapConfig
         default = 5000,
         (goby.field).description =
             "Most track points kept per vehicle; older points are dropped even when "
-            "they are inside the Trail time"
+            "they are inside the Trail time or history_seconds"
+    ];
+    optional double history_seconds = 28 [
+        default = 7200,
+        (goby.field).description =
+            "How long goby_liaison keeps each track point, from when it starts, so "
+            "a page opened later shows earlier tracks. 0 or negative keeps up to "
+            "track_length points however old"
     ];
     optional double track_min_move_meters = 21 [
         default = 1.0,

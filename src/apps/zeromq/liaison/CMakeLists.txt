@@ -8,6 +8,8 @@ add_library(goby_liaison_core SHARED
   liaison_scope.cpp
   liaison_map.cpp
   liaison_map_enc.cpp
+  liaison_map_store.cpp
+  liaison_map_subscriber.cpp
 )
 
 target_link_libraries(goby_liaison_core
