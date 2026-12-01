@@ -177,7 +177,9 @@ goby::apps::zeromq::LiaisonWtThread::LiaisonWtThread(const Wt::WEnvironment& env
     menu_->setInternalPathEnabled();
     menu_->setInternalBasePath("/");
     menu_->itemSelected().connect(this, &LiaisonWtThread::handle_menu_selection);
-    menu_->select(0);
+    // keep the tab the URL named (e.g. /map)
+    if (menu_->currentIndex() < 0)
+        menu_->select(0);
     handle_menu_selection(menu_->currentItem());
 }
 

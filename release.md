@@ -26,6 +26,7 @@
 ### Bugs
 
 - Fixed a position with a NaN latitude or longitude stopping the Liaison Map tab from updating; such positions are now ignored ([#481](https://github.com/GobySoft/goby3/issues/481)).
+- `goby_liaison` opens the tab a URL names (e.g. `http://host:port/map`) instead of always the first tab ([#490](https://github.com/GobySoft/goby3/pull/490)).
 - Fixed a Julia task that subscribed twice to an INTERTHREAD group receiving each message twice per callback, and one full INTERTHREAD subscription stalling every other group ([#485](https://github.com/GobySoft/goby3/issues/485)).
 
 ## Version 3.7.0
