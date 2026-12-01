@@ -43,7 +43,7 @@ See `goby help launch` for more options.
 Runs declarative publish/subscribe tests against a Goby system, for example in CI or after a deployment, without writing a Goby application. It has three actions:
 
 ```
-goby test run <test file> [-D NAME=value] [--repeat N] [-o HUMAN|JSON] [--output_file <path>] [--log_dir <dir>] [-l <shared library>]
+goby test run <test file> [-D NAME=value] [--repeat N] [-o HUMAN|JSON] [--output_file <path>] [--log_dir <dir>] [--progress true|false] [-l <shared library>]
 goby test validate <test file> [-D NAME=value] [-o HUMAN|JSON] [-l <shared library>]
 goby test visualize <test file> [-D NAME=value] [--output_file <file.dot>]
 ```
@@ -149,6 +149,8 @@ run:
 `for_each` names must not also be set by `-D` or the environment, which replace `${NAME}` when the file is read (`validate` reports this). In TextFormat an entry is written `for_each { var { key: "HEADING" value: "0" } ... }`.
 
 `goby test run --repeat N` runs the whole test N times with the fixtures left running, and fails if any pass fails; the report lists each pass, with details for those that didn't pass.
+
+On a terminal, `goby test run` prints each fixture, `require_app` and run as it finishes, with a line naming the run in progress, and the `Test:` summary last. `--progress true` does the same when stdout is not a terminal (without the line in progress), and `--progress false` prints the whole report at the end. JSON output, `--output_file` and `--repeat` always give the whole report at the end.
 
 ### Reusing test files
 

@@ -1243,6 +1243,16 @@ class PubSubTestRunner
     /// \brief Called regularly while running; returning true aborts the test with an error
     void set_cancel_check(std::function<bool()> cancelled) { cancelled_ = std::move(cancelled); }
 
+    /// \brief Callbacks as the test runs, for streaming its progress; each is optional
+    struct Progress
+    {
+        std::function<void(const protobuf::PubSubTestRequireAppReport&)> require_app_done;
+        /// \param index zero-based position of the run in the test
+        std::function<void(int index, const std::string& name)> run_started;
+        std::function<void(int index, const protobuf::PubSubTestRunReport&)> run_done;
+    };
+    void set_progress(Progress progress) { progress_ = std::move(progress); }
+
     protobuf::PubSubTestReport run()
     {
         protobuf::PubSubTestReport report;
@@ -1259,7 +1269,12 @@ class PubSubTestRunner
 
             bool ok = true;
             for (const auto& req : test_.require_app())
-                ok = run_require_app(req, *report.add_require_app()) && ok;
+            {
+                auto& req_report = *report.add_require_app();
+                ok = run_require_app(req, req_report) && ok;
+                if (progress_.require_app_done)
+                    progress_.require_app_done(req_report);
+            }
 
             if (!ok)
             {
@@ -1284,7 +1299,16 @@ class PubSubTestRunner
         return report;
     }
 
-    static std::string render_human(const protobuf::PubSubTestReport& report)
+    /// \brief SUMMARY leaves out require_app, the runs and the fixtures that ended as they started,
+    /// for a caller that already streamed them through Progress
+    enum class Render
+    {
+        ALL,
+        SUMMARY
+    };
+
+    static std::string render_human(const protobuf::PubSubTestReport& report,
+                                    Render what = Render::ALL)
     {
         std::stringstream ss;
         ss << std::fixed << std::setprecision(2);
@@ -1303,32 +1327,15 @@ class PubSubTestRunner
             ss << "  invalid: " << issue.location() << ": " << issue.message() << "\n";
 
         for (const auto& f : report.fixture())
-        {
-            ss << "  fixture [" << f.name() << "] ... " << result_name(f.result());
-            if (f.has_ready_time())
-                ss << " (ready after " << f.ready_time() << " s)";
-            if (f.has_reason())
-                ss << ", " << f.reason();
-            ss << "\n";
-            if (f.has_log_file())
-                ss << "      log: " << f.log_file() << "\n";
-            for (const auto& line : f.output_tail()) ss << "      | " << line << "\n";
-        }
+            if (what == Render::ALL || f.result() != protobuf::PASS || f.has_reason() ||
+                f.output_tail_size() > 0)
+                ss << render_fixture_human(f);
 
-        for (const auto& req : report.require_app())
+        if (what == Render::ALL)
         {
-            ss << "  require_app [" << req.endpoint() << "] ... " << result_name(req.result())
-               << " (" << req.elapsed() << " s" << (req.from_coroner() ? ", via goby_coroner" : "")
-               << ")";
-            if (!req.missing().empty())
-                ss << " missing: " << join(req.missing());
-            if (!req.unhealthy().empty())
-                ss << " unhealthy: " << join(req.unhealthy());
-            ss << "\n";
+            for (const auto& req : report.require_app()) ss << render_require_app_human(req);
+            for (int i = 0; i < report.run_size(); ++i) ss << render_run_human(report.run(i), i);
         }
-
-        for (int i = 0; i < report.run_size(); ++i)
-            render_run(ss, report.run(i), std::to_string(i + 1));
 
         // details only for passes that didn't pass
         for (const auto& p : report.pass())
@@ -1342,6 +1349,45 @@ class PubSubTestRunner
             std::getline(detail, line); // the pass's own heading, already written
             while (std::getline(detail, line)) ss << "    " << line << "\n";
         }
+        return ss.str();
+    }
+
+    static std::string render_fixture_human(const protobuf::PubSubTestFixtureReport& f)
+    {
+        std::stringstream ss;
+        ss << std::fixed << std::setprecision(2);
+        ss << "  fixture [" << f.name() << "] ... " << result_name(f.result());
+        if (f.has_ready_time())
+            ss << " (ready after " << f.ready_time() << " s)";
+        if (f.has_reason())
+            ss << ", " << f.reason();
+        ss << "\n";
+        if (f.has_log_file())
+            ss << "      log: " << f.log_file() << "\n";
+        for (const auto& line : f.output_tail()) ss << "      | " << line << "\n";
+        return ss.str();
+    }
+
+    static std::string render_require_app_human(const protobuf::PubSubTestRequireAppReport& req)
+    {
+        std::stringstream ss;
+        ss << std::fixed << std::setprecision(2);
+        ss << "  require_app [" << req.endpoint() << "] ... " << result_name(req.result()) << " ("
+           << req.elapsed() << " s" << (req.from_coroner() ? ", via goby_coroner" : "") << ")";
+        if (!req.missing().empty())
+            ss << " missing: " << join(req.missing());
+        if (!req.unhealthy().empty())
+            ss << " unhealthy: " << join(req.unhealthy());
+        ss << "\n";
+        return ss.str();
+    }
+
+    /// \param index zero-based, as Progress gives it; shown one-based
+    static std::string render_run_human(const protobuf::PubSubTestRunReport& run, int index)
+    {
+        std::stringstream ss;
+        ss << std::fixed << std::setprecision(2);
+        render_run(ss, run, std::to_string(index + 1));
         return ss.str();
     }
 
@@ -1535,36 +1581,65 @@ class PubSubTestRunner
             root.children.push_back(std::move(b));
         }
 
+        std::vector<bool> announced_start(root.children.size(), false);
+        std::vector<bool> announced_done(root.children.size(), false);
+        auto announce = [&]()
+        {
+            for (std::size_t i = 0; i < root.children.size(); ++i)
+            {
+                const auto& b = root.children[i];
+                if (b.started && !announced_start[i])
+                {
+                    announced_start[i] = true;
+                    if (progress_.run_started)
+                        progress_.run_started(i, b.name);
+                }
+                if (b.done && !announced_done[i])
+                {
+                    announced_done[i] = true;
+                    if (progress_.run_done)
+                    {
+                        protobuf::PubSubTestRunReport br;
+                        write_run_report(b, br);
+                        progress_.run_done(i, br);
+                    }
+                }
+            }
+        };
+
         start_node(root);
+        announce();
         while (!root.done)
         {
             tick_node(root);
+            announce();
             if (!root.done)
                 poll_all();
         }
 
-        for (const auto& b : root.children)
-        {
-            auto& br = *report.add_run();
-            br.set_name(b.name);
-            br.set_mode(b.mode);
-            br.set_result(b.result);
-            br.set_elapsed_with_units(b.elapsed * boost::units::si::seconds);
-            if (b.wait > 0)
-                br.set_wait_with_units(b.wait * boost::units::si::seconds);
-            write_leaf_report(b, *br.mutable_publish(), *br.mutable_expect());
-            for (const auto& st : b.children)
-            {
-                auto& sr = *br.add_step();
-                sr.set_name(st.name);
-                sr.set_result(st.result);
-                sr.set_elapsed_with_units(st.elapsed * boost::units::si::seconds);
-                if (st.wait > 0)
-                    sr.set_wait_with_units(st.wait * boost::units::si::seconds);
-                write_leaf_report(st, *sr.mutable_publish(), *sr.mutable_expect());
-            }
-        }
+        for (const auto& b : root.children) write_run_report(b, *report.add_run());
         report.set_result(root.result);
+    }
+
+    void write_run_report(const Node& b, protobuf::PubSubTestRunReport& br)
+    {
+        br.set_name(b.name);
+        br.set_mode(b.mode);
+        br.set_result(b.result);
+        br.set_elapsed_with_units(b.elapsed * boost::units::si::seconds);
+        if (b.wait > 0)
+            br.set_wait_with_units(b.wait * boost::units::si::seconds);
+        write_leaf_report(b, *br.mutable_publish(), *br.mutable_expect());
+        for (const auto& st : b.children)
+        {
+            auto& sr = *br.add_step();
+            sr.set_name(st.name);
+            sr.set_result(st.result);
+            sr.set_elapsed_with_units(st.elapsed * boost::units::si::seconds);
+            if (st.wait > 0)
+                sr.set_wait_with_units(st.wait * boost::units::si::seconds);
+            write_leaf_report(st, *sr.mutable_publish(), *sr.mutable_expect());
+        }
     }
 
     void
@@ -1929,6 +2004,7 @@ class PubSubTestRunner
     std::map<std::string, protobuf::HealthState> health_;
     bool coroner_seen_{false};
     std::function<bool()> cancelled_;
+    Progress progress_;
 };
 
 } // namespace tool
