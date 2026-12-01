@@ -16,7 +16,7 @@
 
 ### Liaison
 
-- The Map tab's height can be dragged, and is remembered per browser. Expand fits the map to the window and Full screen fills the screen; `map_fill_window` starts the map fitted ([#482](https://github.com/GobySoft/goby3/issues/482)).
+- The Map tab's height can be dragged, and is remembered per browser. Expand fits the map to the window and Full screen fills the screen; `map_fill_window` starts the map fitted ([#491](https://github.com/GobySoft/goby3/pull/491)).
 
 ### Documentation
 
