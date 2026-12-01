@@ -378,7 +378,7 @@ void goby::acomms::iridium::fsm::Command::in_state_react(const EvTxSerial&)
         if (is_sbd_session)
             timeout = sbd_session_timeout_seconds(context<IridiumDriverFSM>().iridium_driver_cfg());
         else if (at_out_.front().second == "+CSQ")
-            timeout = CSQ_TIMEOUT_SECONDS;
+            timeout = context<IridiumDriverFSM>().iridium_driver_cfg().csq_timeout();
         else if (at_out_.front().second == "+SBDLOE")
             timeout = SBDLOE_TIMEOUT_SECONDS;
         else if (at_out_.front().second == "*F")
