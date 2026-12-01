@@ -237,6 +237,9 @@ configure_file(${goby_SRC_DIR}/share/Goby.jl/Project.toml ${goby_SHARE_DIR}/goby
 # the tests keep passing against the previous version of the generator
 file(GLOB GOBY_JULIA_SOURCES ${goby_SRC_DIR}/share/Goby.jl/src/*.jl)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${GOBY_JULIA_SOURCES})
+# likewise for the Liaison docroot's scripts and styles
+file(GLOB GOBY_LIAISON_WEB_SOURCES ${goby_SRC_DIR}/share/liaison/js/*.js ${goby_SRC_DIR}/share/liaison/css/*.css)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${GOBY_LIAISON_WEB_SOURCES})
 
 ## Julia bindings (see src/share/Goby.jl and src/middleware/languages/julia)
 include(GobyJulia)

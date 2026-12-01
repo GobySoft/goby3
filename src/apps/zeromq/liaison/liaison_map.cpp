@@ -27,7 +27,7 @@
 #include <cstdlib>   // for abs
 #include <iomanip>   // for setprecision
 #include <iterator>  // for distance
-#include <regex>     // for regex_replace
+#include <regex>     // for regex_search
 #include <sstream>   // for ostringstream
 #include <string>    // for string
 #include <vector>    // for vector
@@ -52,17 +52,13 @@
 #include <Wt/WText.h>            // for WText
 #include <Wt/WWebWidget.h>       // for jsStringLiteral
 
-#include "goby/middleware/frontseat/groups.h"      // for node_status
-#include "goby/middleware/gpsd/groups.h"           // for tpv
-#include "goby/middleware/marshalling/interface.h" // for MarshallingScheme
-#include "goby/middleware/protobuf/gpsd.pb.h"      // for TimePositionVelocity
-#include "goby/util/debug_logger/flex_ostream.h"   // for glog
+#include "goby/time/convert.h"                   // for file_str
+#include "goby/util/debug_logger/flex_ostream.h" // for glog
 
 #include "liaison_map.h"
 
 using goby::glog;
 using goby::middleware::frontseat::protobuf::VehicleType;
-using Source = goby::apps::zeromq::protobuf::ProtobufMapConfig::Source;
 using TileLayer = goby::apps::zeromq::protobuf::ProtobufMapConfig::TileLayer;
 
 namespace
@@ -146,12 +142,6 @@ std::string layer_name(const TileLayer& layer)
     if (std::regex_search(layer.url_template(), match, host))
         return match[1];
     return layer.url_template();
-}
-
-std::string exact_regex(const std::string& s)
-{
-    static const std::regex special_chars{R"([-[\]{}()*+?.,\^$|#\s])"};
-    return "^" + std::regex_replace(s, special_chars, R"(\$&)") + "$";
 }
 
 // a depth gauge says nothing about a vessel that stays at the surface
@@ -262,6 +252,8 @@ std::string format_age(std::chrono::steady_clock::duration age)
     return std::to_string(seconds / 60) + " min";
 }
 
+constexpr const char* map_script = "js/liaison_map.js";
+
 // the Trail slider's steps in seconds; the last (-1) draws every kept point
 constexpr std::array<int, 11> trail_steps{0, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, -1};
 
@@ -291,20 +283,12 @@ std::string trail_label(int seconds)
     return std::to_string(seconds / 3600) + " h";
 }
 
-// equirectangular approximation, ample for the metre-scale track threshold
-double distance_meters(const std::pair<double, double>& a, const std::pair<double, double>& b)
-{
-    const double earth_radius = 6371e3;
-    const double deg = M_PI / 180;
-    const double x = (b.second - a.second) * deg * std::cos((a.first + b.first) / 2 * deg);
-    const double y = (b.first - a.first) * deg;
-    return earth_radius * std::sqrt(x * x + y * y);
-}
 } // namespace
 
-goby::apps::zeromq::LiaisonMap::LiaisonMap(const protobuf::LiaisonConfig& cfg)
-    : LiaisonContainerWithComms<LiaisonMap, MapCommsThread>(cfg),
-      map_cfg_(cfg.pb_map_config()),
+goby::apps::zeromq::LiaisonMap::LiaisonMap(const protobuf::LiaisonConfig& cfg,
+                                           std::shared_ptr<const MapStore> store)
+    : map_cfg_(cfg.pb_map_config()),
+      store_(std::move(store)),
       update_freq_(cfg.update_freq()),
       show_age_(map_cfg_.show_age()),
       show_depth_(map_cfg_.show_depth()),
@@ -315,10 +299,7 @@ goby::apps::zeromq::LiaisonMap::LiaisonMap(const protobuf::LiaisonConfig& cfg)
     set_name("Map");
 
     // WLeafletMap throws without these, which would take down the whole Liaison session
-    leaflet_configured_ =
-        has_configuration_property("leafletJSURL") && has_configuration_property("leafletCSSURL");
-
-    if (!leaflet_configured_)
+    if (!has_configuration_property("leafletJSURL") || !has_configuration_property("leafletCSSURL"))
     {
         glog.is_warn() && glog << "Liaison Map: leafletJSURL and leafletCSSURL are not set in "
                                   "wt_config.xml, so the map is disabled"
@@ -326,41 +307,25 @@ goby::apps::zeromq::LiaisonMap::LiaisonMap(const protobuf::LiaisonConfig& cfg)
         addNew<Wt::WText>("The map needs the Leaflet library. Set the <tt>leafletJSURL</tt> and "
                           "<tt>leafletCSSURL</tt> properties in <tt>wt_config.xml</tt>.");
     }
+    else if (!std::filesystem::exists(
+                 std::filesystem::path(Wt::WApplication::instance()->docRoot()) / map_script))
+    {
+        glog.is_warn() && glog << "Liaison Map: " << map_script
+                               << " is missing from the docroot, so the map is disabled"
+                               << std::endl;
+        addNew<Wt::WText>(Wt::WString::fromUTF8(std::string("The map needs <tt>") + map_script +
+                                                "</tt> in Liaison's docroot (" +
+                                                Wt::WApplication::instance()->docRoot() + ")."));
+    }
+    else
+    {
+        map_available_ = true;
+    }
 
     map_timer_.setInterval(std::chrono::milliseconds(static_cast<long>(1.0e3 / update_freq_)));
     map_timer_.timeout().connect([this]() { update_map(); });
 
-    // panning programmatically also moves the map, so only a drag means the user took over
     user_drag_.connect([this]() { set_following(""); });
-}
-
-void goby::apps::zeromq::LiaisonMap::handle_fix(const VehicleFix& fix)
-{
-    // Leaflet throws on a NaN coordinate, which stops the page applying any later update
-    if (!std::isfinite(fix.lat) || !std::isfinite(fix.lon) || std::abs(fix.lat) > 90)
-    {
-        if (invalid_fix_warned_.insert(fix.name).second)
-            glog.is_warn() && glog << "Liaison Map: ignoring positions of " << fix.name
-                                   << " that are not a valid latitude and longitude (e.g. "
-                                   << fix.lat << ", " << fix.lon << ")" << std::endl;
-        return;
-    }
-
-    auto& vehicle = vehicles_[fix.name];
-    vehicle.fix = fix;
-    vehicle.received = std::chrono::steady_clock::now();
-    vehicle.fix_changed = true;
-
-    const LatLon point(fix.lat, fix.lon);
-    if (!vehicle.has_track_point ||
-        distance_meters(vehicle.last_track_point, point) >= map_cfg_.track_min_move_meters())
-    {
-        vehicle.unsent_track.push_back({point, vehicle.received});
-        vehicle.last_track_point = point;
-        vehicle.has_track_point = true;
-        while (vehicle.unsent_track.size() > static_cast<std::size_t>(map_cfg_.track_length()))
-            vehicle.unsent_track.pop_front();
-    }
 }
 
 void goby::apps::zeromq::LiaisonMap::focus()
@@ -369,7 +334,7 @@ void goby::apps::zeromq::LiaisonMap::focus()
 
     // created on first view: Wt treats a Leaflet script that fails to load (e.g. an unreachable
     // CDN) as fatal to the session, which must not break the other tabs
-    if (leaflet_configured_ && !map_)
+    if (map_available_ && !map_)
         create_map();
 
     if (map_)
@@ -392,6 +357,9 @@ void goby::apps::zeromq::LiaisonMap::unfocus()
 
 void goby::apps::zeromq::LiaisonMap::create_map()
 {
+    // a new URL per page, as for liaison.css, so a browser never runs a cached older script
+    Wt::WApplication::instance()->require(std::string(map_script) + "?" + time::file_str());
+
     map_panel_ = addNew<Wt::WContainerWidget>();
     map_panel_->setStyleClass("map-panel");
 
@@ -415,135 +383,20 @@ void goby::apps::zeromq::LiaisonMap::create_map()
     create_vehicle_list(map_panel_);
     Wt::WApplication::instance()->doJavaScript(map_size_js());
 
-    // tracks are drawn with Leaflet directly: WLeafletMap polylines cannot be extended or removed
-    // each point carries the browser time it was received, from the age Liaison sends with it,
-    // so the server's and browser's clocks need not agree. S is the trail in seconds (<0: all).
-    js_setup_ = layer_control_js() + tile_layers_js() +
-                "if(!m.gobyTracks){m.gobyTracks={};"
-                "m.gobyShow=function(t,S,force){var i=0;"
-                "if(S>=0){var c=Date.now()-1e3*S;while(i<t.all.length&&t.all[i].t<c)++i;}"
-                "if(force||i!==t.first){t.first=i;"
-                "t.setLatLngs(t.all.slice(i).map(function(q){return q.ll;}));}};"
-                "m.gobyTrack=function(n,c,p,N,S){var t=m.gobyTracks[n];"
-                "if(!t){t=m.gobyTracks[n]=L.polyline([],{color:c,weight:2,opacity:0.8,"
-                "interactive:false,className:'map-track'}).addTo(m);t.all=[];}"
-                "var now=Date.now();t.all=t.all.concat(p.map(function(q){"
-                "return {ll:L.latLng(q[0],q[1]),t:now-q[2]};})).slice(-N);m.gobyShow(t,S,true);};"
-                "m.gobyTrail=function(S,force){"
-                "for(var n in m.gobyTracks)m.gobyShow(m.gobyTracks[n],S,force);};"
-                "m.gobyClearTracks=function(){for(var n in m.gobyTracks){"
-                "m.gobyTracks[n].all=[];m.gobyTracks[n].setLatLngs([]);}};"
-                "m.on('dragstart',function(){" +
-                user_drag_.createCall({}) + "});}" + enc_js();
+    js_setup_ = "gobyMap.setup(m,{tiles:" + tile_layers_json() + ",onDrag:function(){" +
+                user_drag_.createCall({}) + "}});";
 
     for (const auto& cell : enc::stored_cells(enc_dir_)) add_enc_cell(cell);
 }
 
 std::string goby::apps::zeromq::LiaisonMap::map_size_js() const
 {
-    // The height is kept by the browser, so dragging and resizing need no round trip. Expanded
-    // and full screen fit the map below the controls; the handle sets the height otherwise.
-    std::ostringstream js;
-    js << "(function(){var P=" << map_panel_->jsRef() << ",F=" << map_frame_->jsRef()
-       << ",H=" << map_resize_handle_->jsRef() << ",E=" << expand_button_->jsRef()
-       << ",S=" << fullscreen_button_->jsRef()
-       << ",key='goby-liaison-map-size',min=200,shown=false,st={height:" << map_cfg_.map_height()
-       << ",expanded:" << (map_cfg_.map_fill_window() ? "true" : "false") << "};"
-       << "try{var s=JSON.parse(localStorage.getItem(key))||{};"
-          "if(s.height>=min)st.height=s.height;"
-          "if(typeof s.expanded==='boolean')st.expanded=s.expanded;}catch(e){}"
-          "var save=function(){try{localStorage.setItem(key,JSON.stringify(st));}catch(e){}},"
-          "full=function(){return document.fullscreenElement===P;},"
-          "fit=function(){return Math.max(min,Math.floor(window.innerHeight-"
-          "(F.getBoundingClientRect().top-P.getBoundingClientRect().top)-H.offsetHeight-8));},"
-          "map=function(){var m="
-       << map_->mapJsRef()
-       << ";if(m)m.invalidateSize();},"
-          "set=function(h){st.height=Math.max(min,Math.round(h));st.expanded=false;save();"
-          "P.gobySize();};"
-          // fullscreen elements are position:fixed, so have no offsetParent either
-          "P.gobySize=function(){if(!P.offsetParent&&!full())return;"
-          "F.style.height=(full()||st.expanded?fit():st.height)+'px';map();"
-          "E.textContent=st.expanded?'Restore':'Expand';"
-          "E.title=st.expanded?'Return the map to the height it was dragged to':"
-          "'Fit the map to the window';E.disabled=full();"
-          "S.textContent=full()?'Exit full screen':'Full screen';"
-          // the tab can still be hidden when this first runs, and Wt scrolls to the top after
-          // switching tabs
-          "if(!shown){shown=true;if(st.expanded&&!full())setTimeout(function(){"
-          "P.scrollIntoView({block:'start'});},0);}};"
-          "H.tabIndex=0;H.setAttribute('role','separator');"
-          "H.setAttribute('aria-orientation','horizontal');"
-          "H.addEventListener('pointerdown',function(e){if(e.button!==0)return;"
-          "e.preventDefault();var y=e.clientY,h=F.offsetHeight;H.setPointerCapture(e.pointerId);"
-          "var move=function(e){F.style.height=Math.max(min,Math.round(h+e.clientY-y))+'px';"
-          "map();},up=function(){['pointermove','pointerup','pointercancel'].forEach("
-          "function(t,i){H.removeEventListener(t,i?up:move);});set(F.offsetHeight);};"
-          "H.addEventListener('pointermove',move);H.addEventListener('pointerup',up);"
-          "H.addEventListener('pointercancel',up);});"
-          "H.addEventListener('keydown',function(e){var d={ArrowUp:-40,ArrowDown:40}[e.key];"
-          "if(d){e.preventDefault();set(F.offsetHeight+d);}});"
-          "E.addEventListener('click',function(){st.expanded=!st.expanded;save();P.gobySize();"
-          "if(st.expanded)P.scrollIntoView({block:'start'});});"
-          "if(!document.fullscreenEnabled||!P.requestFullscreen)S.style.display='none';"
-          "S.addEventListener('click',function(){if(full())document.exitFullscreen();"
-          "else P.requestFullscreen().catch(function(){});});"
-          "document.addEventListener('fullscreenchange',P.gobySize);"
-          "window.addEventListener('resize',function(){if(st.expanded||full())P.gobySize();});"
-          "P.gobySize();})();";
-    return js.str();
-}
-
-std::string goby::apps::zeromq::LiaisonMap::enc_js() const
-{
-    // A simplified chart: depth areas shaded by their shallow limit, land, contours, soundings
-    // (from zoom 15, as there are thousands) and aids to navigation coloured by their COLOUR.
-    // Panes keep the chart under the tracks and vehicles whatever order the layers load in.
-    return "if(!m.gobyAddEnc){m.gobyEnc={};"
-           "[['gobyEncArea',350],['gobyEncLine',360],['gobyEncText',370],['gobyEncAids',380]]"
-           ".forEach(function(p){m.createPane(p[0]).style.zIndex=p[1];});"
-           "var fill=function(d){return d<0?'#a9c79b':d<2?'#7fb2de':d<5?'#a4c9eb':"
-           "d<10?'#c5ddf2':d<20?'#e1edf8':'#fbfdff';},"
-           "colour={'1':'#ffffff','2':'#222222','3':'#d7263d','4':'#1f9d55','6':'#f2d21b',"
-           "'11':'#f28c28'},hazard={OBSTRN:'Obstruction',WRECKS:'Wreck',UWTROC:'Rock'};"
-           "var make=function(k,d){"
-           "if(k==='SOUNDG')return L.geoJSON(d,{pointToLayer:function(f,ll){"
-           "var z=f.properties.DEPTH;return L.marker(ll,{pane:'gobyEncText',interactive:false,"
-           "icon:L.divIcon({className:'map-enc-sounding',iconSize:null,"
-           "html:'<span>'+(z<31?z.toFixed(1):Math.round(z))+'</span>'})});}});"
-           "if(k==='DEPARE'||k==='DRGARE')return L.geoJSON(d,{pane:'gobyEncArea',"
-           "interactive:false,style:function(f){return {stroke:k==='DRGARE',color:'#8a9aa8',"
-           "weight:1,dashArray:'4 3',fillColor:fill(f.properties.DRVAL1),fillOpacity:1};}});"
-           "if(k==='LNDARE')return L.geoJSON(d,{pane:'gobyEncArea',interactive:false,"
-           "style:{color:'#8b7d55',weight:1,fillColor:'#f1e3b3',fillOpacity:1}});"
-           "if(k==='DEPCNT')return L.geoJSON(d,{pane:'gobyEncLine',style:{color:'#6f8fae',"
-           "weight:1},onEachFeature:function(f,l){if(f.properties.VALDCO!=null)"
-           "l.bindTooltip(f.properties.VALDCO+' m',{sticky:true});}});"
-           "if(k==='COALNE')return L.geoJSON(d,{pane:'gobyEncLine',interactive:false,"
-           "style:{color:'#4a4030',weight:1.5}});"
-           "return L.geoJSON(d,{pane:'gobyEncAids',style:{color:'#333',weight:1,"
-           "dashArray:'2 2',fill:false},pointToLayer:function(f,ll){var p=f.properties,"
-           "c=p.COLOUR&&p.COLOUR.length?colour[p.COLOUR[0]]||'#999':'#999';"
-           "return L.circleMarker(ll,{pane:'gobyEncAids',radius:k==='LIGHTS'||hazard[k]?3:5,"
-           "color:'#222',weight:1,fillOpacity:1,"
-           "fillColor:k==='LIGHTS'?'#d000d0':hazard[k]?'#fff':c});},"
-           "onEachFeature:function(f,l){var p=f.properties,"
-           "t=p.OBJNAM||hazard[k]||(k==='LIGHTS'?'Light':k);"
-           "if(p.VALSOU!=null)t+=' '+p.VALSOU+' m';l.bindTooltip(t);}});};"
-           "m.gobyAddEnc=function(n,urls,units){var g=L.layerGroup(),old=(m.gobyEncSound||{})[n];"
-           "m.gobyAddOverlay(g,n,true);"
-           "if(!m.gobyEncSoundings){m.gobyEncSoundings=L.layerGroup();m.gobyEncSound={};"
-           "m.on('zoomend',function(){for(var c in m.gobyEncSound){var s=m.gobyEncSound[c];"
-           "if(!s)continue;if(m.getZoom()>=15)m.gobyEncSoundings.addLayer(s);"
-           "else m.gobyEncSoundings.removeLayer(s);}});"
-           "m.gobyAddOverlay(m.gobyEncSoundings,'ENC soundings',true);}"
-           "if(old){m.gobyEncSoundings.removeLayer(old);m.gobyUnitLayers=m.gobyUnitLayers.filter("
-           "function(e){return e[0]!==old;});}m.gobyEncSound[n]=null;"
-           "Object.keys(urls).forEach(function(k){fetch(urls[k]).then(function(r){"
-           "return r.json();}).then(function(d){var l=make(k,d);if(k==='SOUNDG'){"
-           "m.gobyEncSound[n]=l;if(units)m.gobyUnitLayers.push([l,n+' soundings in '+units]);"
-           "if(m.getZoom()>=15)m.gobyEncSoundings.addLayer(l);m.gobyShowUnits();return;}"
-           "g.addLayer(l);});});};}";
+    return "gobyMap.size({panel:" + map_panel_->jsRef() + ",frame:" + map_frame_->jsRef() +
+           ",handle:" + map_resize_handle_->jsRef() + ",expand:" + expand_button_->jsRef() +
+           ",fullscreen:" + fullscreen_button_->jsRef() +
+           ",height:" + std::to_string(map_cfg_.map_height()) +
+           ",fillWindow:" + (map_cfg_.map_fill_window() ? "true" : "false") +
+           ",map:function(){return " + map_->mapJsRef() + ";}});";
 }
 
 void goby::apps::zeromq::LiaisonMap::add_enc_cell(const enc::Cell& cell)
@@ -714,37 +567,10 @@ void goby::apps::zeromq::LiaisonMap::create_vehicle_list(Wt::WContainerWidget* p
     waiting_text_->setStyleClass("map-waiting");
 }
 
-std::string goby::apps::zeromq::LiaisonMap::layer_control_js() const
-{
-    // Every overlay (tile layers, ENC charts and soundings) registers here, so the viewer's
-    // choices are kept in the browser for all of them; layers registered later still find their
-    // saved state. Charts label depths in their own units (NOAA's in feet, most ENCs in metres),
-    // so the corner names them for each shown layer that labels depths.
-    return "if(!m.gobyOverlays){m.gobyOverlays={};m.gobyBases={};m.gobyUnitLayers=[];"
-           "var key='goby-liaison-map-layers';m.gobySaved={overlays:{}};"
-           "try{m.gobySaved=JSON.parse(localStorage.getItem(key))||m.gobySaved;"
-           "m.gobySaved.overlays=m.gobySaved.overlays||{};}catch(e){}"
-           "m.gobyControl=function(){if(!m.gobyLayers)m.gobyLayers=L.control.layers("
-           "Object.keys(m.gobyBases).length>1?m.gobyBases:{},{}).addTo(m);return m.gobyLayers;};"
-           "m.gobyAddOverlay=function(l,n,shown){var o=m.gobyOverlays[n];if(o){m.removeLayer(o);"
-           "m.gobyControl().removeLayer(o);}m.gobyOverlays[n]=l;m.gobyControl().addOverlay(l,n);"
-           "if(n in m.gobySaved.overlays?m.gobySaved.overlays[n]:shown)l.addTo(m);};"
-           "m.on('baselayerchange overlayadd overlayremove',function(){var st=m.gobySaved;"
-           "for(var n in m.gobyBases)if(m.hasLayer(m.gobyBases[n]))st.base=n;"
-           "for(var n in m.gobyOverlays)st.overlays[n]=m.hasLayer(m.gobyOverlays[n]);"
-           "try{localStorage.setItem(key,JSON.stringify(st));}catch(e){}});"
-           "var U=L.control({position:'bottomleft'});"
-           "U.onAdd=function(){return L.DomUtil.create('div','map-depth-units');};U.addTo(m);"
-           "m.gobyShowUnits=function(){var t=m.gobyUnitLayers.filter(function(e){"
-           "return m.hasLayer(e[0]);}).map(function(e){return e[1];}),d=U.getContainer();"
-           "d.textContent=t.length?'Depths: '+t.join('; '):'';d.style.display=t.length?'':'none';};"
-           "m.on('layeradd layerremove',m.gobyShowUnits);m.gobyShowUnits();}";
-}
-
-std::string goby::apps::zeromq::LiaisonMap::tile_layers_js() const
+std::string goby::apps::zeromq::LiaisonMap::tile_layers_json() const
 {
     if (map_cfg_.blank_background())
-        return "";
+        return "[]";
 
     const auto layers =
         map_cfg_.tile_layer_size() > 0 ? map_cfg_.tile_layer() : default_tile_layers();
@@ -780,28 +606,17 @@ std::string goby::apps::zeromq::LiaisonMap::tile_layers_js() const
         specs.push_back(Wt::Json::Value(std::move(spec)));
     }
 
-    // Wt's own tile layers cannot be removed, so the layers and Leaflet's layer control are made
-    // here
-    return "if(!m.gobyTileLayers){m.gobyTileLayers=1;var S=" + Wt::Json::serialize(specs, 0) +
-           ",first=null;"
-           "S.forEach(function(s,i){var o=s.options;o.zIndex=s.overlay?10+i:1;"
-           "var l=s.wms?L.tileLayer.wms(s.url,o):L.tileLayer(s.url,o);"
-           "if(s.depthUnits)m.gobyUnitLayers.push([l,s.name+' in '+s.depthUnits]);"
-           "if(!s.overlay){m.gobyBases[s.name]=l;if(first===null)first=s.name;}});"
-           "if(Object.keys(m.gobyBases).length>1)m.gobyControl();"
-           "var b=m.gobySaved.base in m.gobyBases?m.gobySaved.base:first;"
-           "if(b!==null)m.gobyBases[b].addTo(m);"
-           "S.forEach(function(s,i){if(s.overlay){var o=s.options;o.zIndex=10+i;"
-           "var l=s.wms?L.tileLayer.wms(s.url,o):L.tileLayer(s.url,o);"
-           "if(s.depthUnits)m.gobyUnitLayers.push([l,s.name+' in '+s.depthUnits]);"
-           "m.gobyAddOverlay(l,s.name,s.shown);}});"
-           "m.gobyShowUnits();}";
+    return Wt::Json::serialize(specs, 0);
 }
 
 void goby::apps::zeromq::LiaisonMap::update_map()
 {
     if (!map_)
         return;
+
+    std::vector<MapStore::Change> changes;
+    store_seq_ = store_->changes_since(store_seq_, changes);
+    for (const auto& change : changes) apply(change);
 
     const auto now = std::chrono::steady_clock::now();
     const auto stale_timeout = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
@@ -836,6 +651,19 @@ void goby::apps::zeromq::LiaisonMap::update_map()
 
     if (!tracks.empty())
         run_map_js(tracks);
+}
+
+void goby::apps::zeromq::LiaisonMap::apply(const MapStore::Change& change)
+{
+    auto& vehicle = vehicles_[change.fix.name];
+    vehicle.fix = change.fix;
+    vehicle.received = change.received;
+    vehicle.fix_changed = true;
+
+    for (const auto& point : change.new_points)
+        vehicle.unsent_track.push_back({{point.lat, point.lon}, point.received});
+    while (vehicle.unsent_track.size() > static_cast<std::size_t>(map_cfg_.track_length()))
+        vehicle.unsent_track.pop_front();
 }
 
 void goby::apps::zeromq::LiaisonMap::add_vehicle_ui(const std::string& name, Vehicle& vehicle)
@@ -1028,11 +856,8 @@ void goby::apps::zeromq::LiaisonMap::fit_all()
 
 void goby::apps::zeromq::LiaisonMap::clear_tracks()
 {
-    for (auto& [name, vehicle] : vehicles_)
-    {
-        vehicle.unsent_track.clear();
-        vehicle.has_track_point = false;
-    }
+    // only this browser's view: the store keeps the tracks for other viewers
+    for (auto& [name, vehicle] : vehicles_) vehicle.unsent_track.clear();
     if (map_)
         run_map_js("m.gobyClearTracks();");
 }
@@ -1077,94 +902,3 @@ void goby::apps::zeromq::LiaisonMap::set_trail(int step)
 }
 
 int goby::apps::zeromq::LiaisonMap::trail_seconds() const { return trail_steps.at(trail_step_); }
-
-goby::apps::zeromq::MapCommsThread::MapCommsThread(LiaisonMap* map,
-                                                   const protobuf::LiaisonConfig& config, int index)
-    : LiaisonCommsThread<LiaisonMap>(map, config, index), map_(map)
-{
-    if (config.pb_map_config().source_size() == 0)
-    {
-        Source node_status;
-        node_status.set_kind(Source::NODE_STATUS);
-        subscribe(node_status);
-    }
-    for (const auto& source : config.pb_map_config().source()) subscribe(source);
-}
-
-void goby::apps::zeromq::MapCommsThread::subscribe(const Source& source)
-{
-    using goby::middleware::frontseat::protobuf::NodeStatus;
-    using goby::middleware::protobuf::gpsd::TimePositionVelocity;
-
-    const std::string default_name =
-        source.has_name_override() ? source.name_override() : cfg().interprocess().platform();
-
-    auto post = [map = map_](const VehicleFix& fix)
-    { map->post_to_wt([map, fix]() { map->handle_fix(fix); }); };
-
-    std::string type, group;
-    std::function<void(const std::vector<unsigned char>&)> parse;
-    switch (source.kind())
-    {
-        case Source::NODE_STATUS:
-            type = NodeStatus::descriptor()->full_name();
-            group = std::string(goby::middleware::frontseat::groups::node_status);
-            parse = [post, default_name](const std::vector<unsigned char>& data)
-            {
-                NodeStatus status;
-                if (!status.ParseFromArray(data.data(), data.size()))
-                    return;
-
-                VehicleFix fix;
-                fix.name = status.name().empty() ? default_name : status.name();
-                fix.lat = status.global_fix().lat();
-                fix.lon = status.global_fix().lon();
-                fix.depth = status.global_fix().depth();
-                if (status.global_fix().has_altitude())
-                    fix.altitude = status.global_fix().altitude();
-                if (status.has_local_fix())
-                {
-                    fix.x = status.local_fix().x();
-                    fix.y = status.local_fix().y();
-                }
-                if (status.pose().has_heading())
-                    fix.heading = status.pose().heading();
-                if (status.pose().has_pitch())
-                    fix.pitch = status.pose().pitch();
-                if (status.pose().has_roll())
-                    fix.roll = status.pose().roll();
-                fix.speed = status.speed().over_ground();
-                fix.type = status.type();
-                post(fix);
-            };
-            break;
-
-        case Source::GPSD_TPV:
-            type = TimePositionVelocity::descriptor()->full_name();
-            group = std::string(goby::middleware::groups::gpsd::tpv);
-            parse = [post, default_name](const std::vector<unsigned char>& data)
-            {
-                TimePositionVelocity tpv;
-                if (!tpv.ParseFromArray(data.data(), data.size()) || !tpv.has_location() ||
-                    (tpv.has_mode() && tpv.mode() < TimePositionVelocity::Mode2D))
-                    return;
-
-                VehicleFix fix;
-                fix.name = default_name;
-                fix.lat = tpv.location().lat();
-                fix.lon = tpv.location().lon();
-                if (tpv.has_track())
-                    fix.heading = tpv.track();
-                if (tpv.has_speed())
-                    fix.speed = tpv.speed();
-                post(fix);
-            };
-            break;
-    }
-
-    subscriptions_.push_back(interprocess().subscribe_regex(
-        [parse](const std::vector<unsigned char>& data, int /*scheme*/, const std::string& /*type*/,
-                const goby::middleware::Group& /*group*/) { parse(data); },
-        {goby::middleware::MarshallingScheme::PROTOBUF}, exact_regex(type),
-        source.has_group_regex() ? source.group_regex() : exact_regex(group)));
-}

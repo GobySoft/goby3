@@ -71,8 +71,9 @@ using goby::zeromq::LiaisonContainer;
 std::vector<void*> goby::apps::zeromq::LiaisonWtThread::plugin_handles_;
 
 goby::apps::zeromq::LiaisonWtThread::LiaisonWtThread(const Wt::WEnvironment& env,
-                                                     protobuf::LiaisonConfig app_cfg)
-    : Wt::WApplication(env), app_cfg_(std::move(app_cfg))
+                                                     protobuf::LiaisonConfig app_cfg,
+                                                     std::shared_ptr<const MapStore> map_store)
+    : Wt::WApplication(env), app_cfg_(std::move(app_cfg)), map_store_(std::move(map_store))
 {
     Wt::WString title_text("goby liaison: " + app_cfg_.interprocess().platform());
     setTitle(title_text);
@@ -146,9 +147,9 @@ goby::apps::zeromq::LiaisonWtThread::LiaisonWtThread(const Wt::WEnvironment& env
         add_to_menu(std::move(commander));
     }
 
-    if (app_cfg_.add_map_tab())
+    if (map_store_)
     {
-        auto map = std::make_unique<LiaisonMap>(app_cfg_);
+        auto map = std::make_unique<LiaisonMap>(app_cfg_, map_store_);
         add_to_menu(std::move(map));
     }
 
