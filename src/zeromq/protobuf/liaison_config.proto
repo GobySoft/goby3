@@ -4,6 +4,7 @@ import "goby/protobuf/option_extensions.proto";
 import "goby/middleware/protobuf/app_config.proto";
 import "goby/middleware/protobuf/layer.proto";
 import "goby/middleware/protobuf/frontseat_data.proto";
+import "goby/middleware/protobuf/map.proto";
 import "goby/zeromq/protobuf/interprocess_config.proto";
 import "goby/acomms/protobuf/network_ack.proto";
 
@@ -422,6 +423,32 @@ message ProtobufMapConfig
         optional bool hidden = 12
             [(goby.field).description = "Leave matching vehicles off the map and list"];
     }
+    repeated goby.middleware.protobuf.map.Feature feature = 12 [
+        (goby.field).description =
+            "Features to draw from the start, e.g. an op box or waypoints, as if "
+            "published (see goby/middleware/protobuf/map.proto). Points in x and y "
+            "need app.geodesy"
+    ];
+    optional string feature_group_regex = 13 [
+        default = "^goby::middleware::map::feature$",
+        (goby.field).description =
+            "Groups carrying goby.middleware.protobuf.map.Feature to draw"
+    ];
+    message Grid
+    {
+        optional double spacing = 1
+            [default = 100, (goby.field).description = "metres between lines"];
+        optional double extent = 2 [
+            default = 1000,
+            (goby.field).description = "metres from the datum to the grid's edges"
+        ];
+        optional string layer = 3 [default = "Grid"];
+        optional goby.middleware.protobuf.map.Style style = 4;
+    }
+    optional Grid grid = 14
+        [(goby.field).description =
+             "A local x/y grid on app.geodesy's datum, labelled along its south and west edges"];
+
     repeated Style style = 11 [
         (goby.field).description =
             "Display rules for the vehicles they match (every given name_regex, type "

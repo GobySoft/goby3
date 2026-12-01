@@ -27,6 +27,8 @@
 #include <atomic>    // for atomic
 #include <exception> // for exception_ptr
 #include <memory>    // for shared_ptr, unique_ptr
+#include <set>       // for set
+#include <string>    // for string
 #include <thread>    // for thread
 #include <vector>    // for vector
 
@@ -70,11 +72,15 @@ class MapSubscriber
       private:
         void loop() override { store_->trim(); }
         void subscribe(const protobuf::ProtobufMapConfig::Source& source);
+        void add_feature(const std::string& group,
+                         goby::middleware::protobuf::map::Feature feature);
+        void problem(const std::string& text);
 
       private:
         std::shared_ptr<MapStore> store_;
         // used only by this thread: the conversion is not thread safe
         std::unique_ptr<goby::util::UTMGeodesy> geodesy_;
+        std::set<std::string> problem_features_;
         std::vector<std::shared_ptr<goby::middleware::SerializationSubscriptionRegex>>
             subscriptions_;
     };

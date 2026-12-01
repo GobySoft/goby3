@@ -29,6 +29,7 @@
 #include <cstdint> // for uint64_t
 #include <deque>   // for deque
 #include <map>     // for map
+#include <memory>  // for shared_ptr
 #include <mutex>   // for mutex
 #include <optional> // for optional
 #include <set>      // for set
@@ -36,7 +37,10 @@
 #include <vector>   // for vector
 
 #include "goby/middleware/protobuf/frontseat_data.pb.h" // for VehicleType
+#include "goby/middleware/protobuf/map.pb.h"            // for Feature
 #include "goby/zeromq/protobuf/liaison_config.pb.h"     // for ProtobufMapConfig
+
+#include "liaison_map_feature.h" // for DrawnFeature
 
 namespace goby
 {
@@ -134,6 +138,19 @@ class MapStore
     /// \return false if the update was ignored (an invalid position)
     bool update(const EntityUpdate& update, Clock::time_point received = Clock::now());
 
+    /// Adds, replaces or (active: false) erases the feature with this id on this group. Its points
+    /// in x and y on the datum must already be resolved (resolve_datum_points).
+    void update_feature(const std::string& group,
+                        const goby::middleware::protobuf::map::Feature& feature,
+                        Clock::time_point now = Clock::now());
+
+    /// Features changed after sequence number `after` (0 for all), drawn where the vehicles they
+    /// are relative to are now, and the keys of every feature there is (a session removes the
+    /// rest)
+    /// \return the sequence number to pass next time
+    std::uint64_t features_since(std::uint64_t after, std::vector<DrawnFeature>& changed,
+                                 std::vector<std::string>& live) const;
+
     /// Problems with the configured sources, for the Map tab to show
     void add_problem(const std::string& problem);
     std::vector<std::string> problems() const;
@@ -143,7 +160,8 @@ class MapStore
     /// \return the sequence number to pass next time
     std::uint64_t changes_since(std::uint64_t after, std::vector<Change>& changes) const;
 
-    /// Drops track points older than history_seconds (if positive)
+    /// Drops track points older than history_seconds (if positive) and expired features, and
+    /// redraws features whose image files changed
     void trim(Clock::time_point now = Clock::now());
 
   private:
@@ -158,6 +176,18 @@ class MapStore
 
     void trim(Vehicle& vehicle, Clock::time_point now);
 
+    struct FeatureRecord
+    {
+        std::shared_ptr<const goby::middleware::protobuf::map::Feature> feature;
+        std::uint64_t seq{0};
+        std::optional<Clock::time_point> expires;
+        std::vector<std::string> vehicles;
+        // image files and when each last changed
+        std::map<std::string, std::int64_t> files;
+    };
+    static std::map<std::string, std::int64_t>
+    image_files(const goby::middleware::protobuf::map::Feature& feature);
+
   private:
     const std::size_t track_length_;
     const double track_min_move_meters_;
@@ -168,6 +198,8 @@ class MapStore
     std::map<std::string, Vehicle> vehicles_;
     std::set<std::string> invalid_fix_warned_;
     std::vector<std::string> problems_;
+    // by group and id
+    std::map<std::string, FeatureRecord> features_;
 };
 
 } // namespace zeromq
