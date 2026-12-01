@@ -17,7 +17,7 @@
 
 ### Acomms
 
-- The Iridium driver's `csq_timeout` sets how long it waits for a reply to `+CSQ` before resending it (default 15 s, as before).
+- The Iridium driver's `csq_timeout` sets how long it waits for a reply to `+CSQ` before resending it (default 15 s, as before) ([#505](https://github.com/GobySoft/goby3/pull/505)).
 
 ### Liaison
 
