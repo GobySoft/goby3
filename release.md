@@ -17,6 +17,7 @@
 
 ### Liaison
 
+- Commander records `external_data` from when `goby_liaison` starts, once for every browser, so a message that arrived before the command was opened (such as a point sent from the Map tab) can be loaded, and two open browsers no longer record each message twice ([#501](https://github.com/GobySoft/goby3/pull/501)).
 - The Map tab's height can be dragged, and is remembered per browser. Expand fits the map to the window and Full screen fills the screen; `map_fill_window` starts the map fitted ([#491](https://github.com/GobySoft/goby3/pull/491)).
 - `goby_liaison` keeps the Map tab's positions from when it starts, so a page opened later shows earlier tracks and every browser shows the same; `history_seconds` sets how long track points are kept. The map's script is now `js/liaison_map.js` in the docroot ([#492](https://github.com/GobySoft/goby3/pull/492)).
 - The Map tab takes positions and list columns from any message through a `MAPPED` source's field paths, in lat/lon or local x/y. Each source has its own layer (e.g. Contacts), symbols follow the vehicle type, `style` rules set colour, symbol or hide vehicles, and uncertainty ellipses are drawn ([#495](https://github.com/GobySoft/goby3/pull/495)).
@@ -31,6 +32,7 @@
 - Fixed a position with a NaN latitude or longitude stopping the Liaison Map tab from updating; such positions are now ignored ([#481](https://github.com/GobySoft/goby3/issues/481)).
 - `goby_liaison` opens the tab a URL names (e.g. `http://host:port/map`) instead of always the first tab ([#490](https://github.com/GobySoft/goby3/pull/490)).
 - Fixed the Liaison Commander intermittently dropping a field's edit (most often when moving between fields with Tab) when the edit reached Liaison in the same request as the periodic update of the message's time field.
+- Fixed the Liaison Commander's incoming messages (acks, expiries and `notify_subscribe` messages) being clipped to nothing in the bottom-left panel with Wt 4.13.
 - Fixed a Julia task that subscribed twice to an INTERTHREAD group receiving each message twice per callback, and one full INTERTHREAD subscription stalling every other group ([#485](https://github.com/GobySoft/goby3/issues/485)).
 
 ## Version 3.7.0
