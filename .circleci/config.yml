@@ -275,6 +275,14 @@ filter-template-master-only: &filter-template-master-only
       only:
         - "3.0"
 
+# TEMPORARY: runs one native and one cross package build, and ASan, on this branch
+filter-template-ci-test: &filter-template-ci-test
+  filters:
+    branches:
+      only:
+        - "3.0"
+        - "claude/vigilant-mccarthy-8ph4hq"
+
 filter-template-non-master: &filter-template-non-master
   filters:
     branches:
@@ -308,7 +316,7 @@ workflows:
           <<: *filter-template-non-master
 
       - get-orig-source:
-          <<: *filter-template-master-only
+          <<: *filter-template-ci-test
 
       - amd64-bookworm-deb-build:
           <<: *filter-template-master-only
@@ -353,7 +361,7 @@ workflows:
           requires:
             - get-orig-source
       - amd64-resolute-deb-build:
-          <<: *filter-template-master-only
+          <<: *filter-template-ci-test
           requires:
             - get-orig-source
       - arm64-noble-deb-build:
@@ -361,7 +369,7 @@ workflows:
           requires:
             - get-orig-source
       - arm64-resolute-deb-build:
-          <<: *filter-template-master-only
+          <<: *filter-template-ci-test
           requires:
             - get-orig-source
       - armhf-noble-deb-build:
@@ -419,7 +427,7 @@ workflows:
       - amd64-scan-build:
           <<: *filter-template-master-only
       - amd64-asan-build:
-          <<: *filter-template-master-only
+          <<: *filter-template-ci-test
 
 
 #      - amd64-ubsan-build:
