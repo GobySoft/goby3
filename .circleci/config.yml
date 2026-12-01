@@ -278,7 +278,7 @@ filter-template-master-only: &filter-template-master-only
       only:
         - "3.0"
 
-# TEMPORARY: runs one native and one cross package build, and ASan, on this branch
+# TEMPORARY: runs one native and one cross package build, and cancel-superseded, on this branch
 filter-template-ci-test: &filter-template-ci-test
   filters:
     branches:
@@ -307,10 +307,7 @@ workflows:
     jobs:
       - cancel-superseded:
           context: circleci-api
-          filters:
-            branches:
-              only:
-                - "3.0"
+          <<: *filter-template-ci-test
 
       - amd64-tsan-build:
           <<: *filter-template-non-master
