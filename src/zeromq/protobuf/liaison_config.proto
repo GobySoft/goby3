@@ -3,6 +3,7 @@ syntax = "proto2";
 import "goby/protobuf/option_extensions.proto";
 import "goby/middleware/protobuf/app_config.proto";
 import "goby/middleware/protobuf/layer.proto";
+import "goby/middleware/protobuf/frontseat_data.proto";
 import "goby/zeromq/protobuf/interprocess_config.proto";
 import "goby/acomms/protobuf/network_ack.proto";
 
@@ -320,20 +321,112 @@ message ProtobufMapConfig
         {
             NODE_STATUS = 1;  // goby.middleware.frontseat.protobuf.NodeStatus
             GPSD_TPV = 2;     // goby.middleware.protobuf.gpsd.TimePositionVelocity
+            MAPPED = 3;       // any type, through field
         }
         required Kind kind = 1;
         optional string group_regex = 2
             [(goby.field).description =
-                 "Defaults to the standard group for this kind"];
+                 "Defaults to the standard group for NODE_STATUS and GPSD_TPV; "
+                 "required for MAPPED"];
         optional string name_override = 3
             [(goby.field).description =
                  "Vehicle name when the message has none. Defaults to this "
                  "platform's name"];
+
+        optional string type = 4
+            [(goby.field).description =
+                 "MAPPED: protobuf type, e.g. goby.middleware.protobuf.gpsd.TimePositionVelocity. "
+                 "Load it with load_shared_library or load_proto_file"];
+
+        message Field
+        {
+            required string attribute = 1 [
+                (goby.field).description =
+                    "name, lat, lon (degrees), x, y (metres on app.geodesy), heading "
+                    "(degrees), speed (m/s), depth, altitude (m), pitch, roll (degrees), "
+                    "type (a VehicleType name or number), ellipse_major, ellipse_minor "
+                    "(semi-axes, m), ellipse_orientation (major axis bearing, degrees), "
+                    "or any other name, which is shown as a column in the vehicle list"
+            ];
+            required string path = 2
+                [(goby.field).description =
+                     "Field in the message, through embedded messages with '.', "
+                     "e.g. global_fix.lat. A field the message does not set leaves "
+                     "the attribute unknown"];
+            optional double scale = 3 [
+                default = 1,
+                (goby.field).description =
+                    "Multiplies a number, e.g. -1 to make a z (up) a depth"
+            ];
+            optional string header = 4
+                [(goby.field).description =
+                     "Column heading, for an attribute shown as a column. Defaults "
+                     "to the attribute"];
+        }
+        repeated Field field = 5 [
+            (goby.field).description =
+                "MAPPED: what the message says about a vehicle. Without a position "
+                "(lat and lon, or x and y) the source only adds attributes to vehicles "
+                "other sources place. NODE_STATUS and GPSD_TPV: added to their own "
+                "fields, replacing one for the same attribute"
+        ];
+
+        message Condition
+        {
+            required string path = 1;
+            required string regex = 2
+                [(goby.field).description =
+                     "Matched against the field's text: a number, an enum's name, "
+                     "true or false, or the string"];
+            optional bool pass_if_absent = 3 [default = false];
+        }
+        repeated Condition only_if = 6
+            [(goby.field).description =
+                 "Messages failing any condition are ignored"];
+
+        optional string layer = 7 [
+            default = "Vehicles",
+            (goby.field).description =
+                "Layer control entry that shows and hides this source's vehicles, "
+                "e.g. Contacts"
+        ];
+        optional goby.middleware.frontseat.protobuf.VehicleType default_type = 8
+            [(goby.field).description =
+                 "Type when the source maps none or the message does not set it"];
     }
     repeated Source source = 10
         [(goby.field).description =
-             "Vehicle position sources. If empty, NodeStatus on "
+             "Vehicle position and status sources. If empty, NodeStatus on "
              "goby::middleware::frontseat::node_status"];
+
+    message Style
+    {
+        optional string name_regex = 1;
+        repeated goby.middleware.frontseat.protobuf.VehicleType type = 2;
+        optional string layer = 3;
+
+        optional string colour = 10
+            [(goby.field).description = "CSS colour of the symbol and track"];
+        enum Symbol
+        {
+            ARROW = 1;
+            SHIP = 2;
+            RING = 3;
+            DIAMOND = 4;
+            DOT = 5;
+        }
+        optional Symbol symbol = 11
+            [(goby.field).description =
+                 "Defaults by type: SHIP for ships, RING for buoys and moorings, "
+                 "DIAMOND for targets, ARROW otherwise (a dot without a heading)"];
+        optional bool hidden = 12
+            [(goby.field).description = "Leave matching vehicles off the map and list"];
+    }
+    repeated Style style = 11 [
+        (goby.field).description =
+            "Display rules for the vehicles they match (every given name_regex, type "
+            "and layer). Each matching rule applies in order, so later ones win"
+    ];
 
     optional int32 track_length = 20 [
         default = 5000,

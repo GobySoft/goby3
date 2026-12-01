@@ -56,10 +56,13 @@
 #include "goby/util/debug_logger/flex_ostream.h" // for glog
 
 #include "liaison_map.h"
+#include "liaison_map_source.h" // for map_column_headers
 
 using goby::glog;
 using goby::middleware::frontseat::protobuf::VehicleType;
 using TileLayer = goby::apps::zeromq::protobuf::ProtobufMapConfig::TileLayer;
+using Style = goby::apps::zeromq::protobuf::ProtobufMapConfig::Style;
+using Symbol = goby::apps::zeromq::protobuf::ProtobufMapConfig::Style::Symbol;
 
 namespace
 {
@@ -209,17 +212,67 @@ std::string depth_gauge_svg(double depth)
     return svg.str();
 }
 
-std::string arrow_svg(double heading, const std::string& colour)
+Symbol default_symbol(VehicleType type)
 {
+    using namespace goby::middleware::frontseat::protobuf;
+    switch (type)
+    {
+        case SHIP: return Style::SHIP;
+        case BUOY:
+        case MOORING:
+        case MOORING_SUBSURFACE:
+        case MOORING_SURFACE: return Style::RING;
+        case TARGET: return Style::DIAMOND;
+        default: return Style::ARROW;
+    }
+}
+
+// colours come from the configuration and are written into SVG and JavaScript
+std::string safe_colour(const std::string& colour, const std::string& fallback)
+{
+    static const std::regex allowed{R"(^[#A-Za-z0-9(),.% ]+$)"};
+    return std::regex_match(colour, allowed) ? colour : fallback;
+}
+
+std::string symbol_svg(Symbol symbol, double heading, const std::string& colour)
+{
+    const bool has_heading = !std::isnan(heading);
+    const long rotation = has_heading ? ((std::lround(heading) % 360) + 360) % 360 : 0;
+    const std::string paint =
+        " fill=\"" + colour + "\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linejoin=\"round\"";
+
     std::ostringstream svg;
     svg << "<svg width=\"24\" height=\"24\" viewBox=\"-12 -12 24 24\">";
-    if (std::isnan(heading))
-        svg << "<circle r=\"6\"";
-    else
-        svg << "<path transform=\"rotate(" << ((std::lround(heading) % 360) + 360) % 360
-            << ")\" d=\"M0,-10L7,8L0,4L-7,8Z\" stroke-linejoin=\"round\"";
-    svg << " fill=\"" << colour << "\" stroke=\"#fff\" stroke-width=\"1.5\"/></svg>";
+    switch (symbol)
+    {
+        case Style::SHIP:
+            svg << "<path transform=\"rotate(" << rotation
+                << ")\" d=\"M0,-11L5,-5L5,10L-5,10L-5,-5Z\"" << paint << "/>";
+            break;
+        case Style::RING:
+            svg << "<circle r=\"6\" fill=\"#fff\" stroke=\"" << colour << "\" stroke-width=\"3\"/>";
+            break;
+        case Style::DIAMOND: svg << "<path d=\"M0,-8L8,0L0,8L-8,0Z\"" << paint << "/>"; break;
+        case Style::DOT: svg << "<circle r=\"4\"" << paint << "/>"; break;
+        case Style::ARROW:
+            if (has_heading)
+                svg << "<path transform=\"rotate(" << rotation << ")\" d=\"M0,-10L7,8L0,4L-7,8Z\""
+                    << paint << "/>";
+            else
+                svg << "<circle r=\"6\"" << paint << "/>";
+            break;
+    }
+    svg << "</svg>";
     return svg.str();
+}
+
+std::string js_number(double value)
+{
+    if (!std::isfinite(value))
+        return "NaN";
+    std::ostringstream os;
+    os << std::setprecision(10) << value;
+    return os.str();
 }
 
 std::string format_number(const char* format, double value)
@@ -293,6 +346,7 @@ goby::apps::zeromq::LiaisonMap::LiaisonMap(const protobuf::LiaisonConfig& cfg,
       show_age_(map_cfg_.show_age()),
       show_depth_(map_cfg_.show_depth()),
       trail_step_(nearest_trail_step(map_cfg_.trail_seconds())),
+      extra_columns_(map_column_headers(map_cfg_)),
       enc_dir_(enc::directory(map_cfg_)),
       user_drag_(this, "userDrag")
 {
@@ -326,6 +380,22 @@ goby::apps::zeromq::LiaisonMap::LiaisonMap(const protobuf::LiaisonConfig& cfg,
     map_timer_.timeout().connect([this]() { update_map(); });
 
     user_drag_.connect([this]() { set_following(""); });
+
+    for (const auto& style : map_cfg_.style())
+    {
+        StyleRule rule{std::nullopt, style};
+        try
+        {
+            if (style.has_name_regex())
+                rule.name_regex.emplace(style.name_regex());
+            style_rules_.push_back(std::move(rule));
+        }
+        catch (const std::regex_error& e)
+        {
+            glog.is_warn() && glog << "Liaison Map: ignoring style with name_regex \""
+                                   << style.name_regex() << "\": " << e.what() << std::endl;
+        }
+    }
 }
 
 void goby::apps::zeromq::LiaisonMap::focus()
@@ -364,6 +434,9 @@ void goby::apps::zeromq::LiaisonMap::create_map()
     map_panel_->setStyleClass("map-panel");
 
     create_controls(map_panel_);
+    problems_text_ = map_panel_->addNew<Wt::WText>("", Wt::TextFormat::Plain);
+    problems_text_->setStyleClass("map-problems");
+    problems_text_->setHidden(true);
 
     // the browser sets the frame's height; the map fills it
     map_frame_ = map_panel_->addNew<Wt::WContainerWidget>();
@@ -549,14 +622,17 @@ void goby::apps::zeromq::LiaisonMap::create_vehicle_list(Wt::WContainerWidget* p
     vehicle_table_ = parent->addNew<Wt::WTable>();
     vehicle_table_->setStyleClass("map-vehicles");
     vehicle_table_->setHeaderCount(1);
-    const std::array<const char*, Vehicle::COLUMN_COUNT> headers{
+    std::vector<std::string> headers{
         "Vehicle", "Hdg (\u00b0)", "Spd (m/s)", "Depth (m)", "Pitch (\u00b0)", "Roll (\u00b0)",
         "Alt (m)", "Lat",          "Lon",       "X (m)",     "Y (m)",          "Age"};
-    column_shown_.fill(true);
+    headers.insert(headers.end(), extra_columns_.begin(), extra_columns_.end());
+    column_shown_.assign(headers.size(), true);
     for (int column : {Vehicle::COLUMN_PITCH, Vehicle::COLUMN_ROLL, Vehicle::COLUMN_ALTITUDE,
                        Vehicle::COLUMN_X, Vehicle::COLUMN_Y})
         column_shown_[column] = false;
-    for (int column = 0; column < Vehicle::COLUMN_COUNT; ++column)
+    for (std::size_t column = Vehicle::COLUMN_COUNT; column < headers.size(); ++column)
+        column_shown_[column] = false;
+    for (int column = 0, n = headers.size(); column < n; ++column)
     {
         vehicle_table_->elementAt(0, column)->addNew<Wt::WText>(
             Wt::WString::fromUTF8(headers[column]));
@@ -618,6 +694,16 @@ void goby::apps::zeromq::LiaisonMap::update_map()
     store_seq_ = store_->changes_since(store_seq_, changes);
     for (const auto& change : changes) apply(change);
 
+    const auto problems = store_->problems();
+    if (problems.size() != problems_shown_)
+    {
+        problems_shown_ = problems.size();
+        std::string text;
+        for (const auto& problem : problems) text += (text.empty() ? "" : "\n") + problem;
+        problems_text_->setText(Wt::WString::fromUTF8(text));
+        problems_text_->setHidden(problems.empty());
+    }
+
     const auto now = std::chrono::steady_clock::now();
     const auto stale_timeout = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
         std::chrono::duration<double>(map_cfg_.stale_timeout_seconds()));
@@ -625,12 +711,19 @@ void goby::apps::zeromq::LiaisonMap::update_map()
     std::string tracks;
     for (auto& [name, vehicle] : vehicles_)
     {
+        if (vehicle.hidden)
+        {
+            vehicle.unsent_track.clear();
+            continue;
+        }
         if (!vehicle.marker)
             add_vehicle_ui(name, vehicle);
 
         if (name == followed_ && vehicle.fix_changed)
             map_->panTo(Wt::WLeafletMap::Coordinate(vehicle.fix.lat, vehicle.fix.lon));
 
+        if (vehicle.fix_changed)
+            tracks += ellipse_js(name, vehicle);
         const auto age = now - vehicle.received;
         update_vehicle_ui(name, vehicle, age > stale_timeout, age);
         tracks += track_js(name, vehicle);
@@ -649,6 +742,9 @@ void goby::apps::zeromq::LiaisonMap::update_map()
         fit_all();
     }
 
+    // layers first: the tracks and ellipses that follow name them
+    tracks = pending_js_ + tracks;
+    pending_js_.clear();
     if (!tracks.empty())
         run_map_js(tracks);
 }
@@ -659,6 +755,7 @@ void goby::apps::zeromq::LiaisonMap::apply(const MapStore::Change& change)
     vehicle.fix = change.fix;
     vehicle.received = change.received;
     vehicle.fix_changed = true;
+    apply_style(vehicle);
 
     for (const auto& point : change.new_points)
         vehicle.unsent_track.push_back({{point.lat, point.lon}, point.received});
@@ -669,10 +766,11 @@ void goby::apps::zeromq::LiaisonMap::apply(const MapStore::Change& change)
 void goby::apps::zeromq::LiaisonMap::add_vehicle_ui(const std::string& name, Vehicle& vehicle)
 {
     auto widget = std::make_unique<Wt::WContainerWidget>();
-    widget->setStyleClass("map-vehicle");
+    vehicle.layer_class = layer_class(vehicle.fix.layer);
+    widget->setStyleClass("map-vehicle " + vehicle.layer_class);
     vehicle.marker_widget = widget.get();
     vehicle.arrow =
-        widget->addNew<Wt::WText>(arrow_svg(vehicle.fix.heading, vehicle_colour(vehicle.fix.type)),
+        widget->addNew<Wt::WText>(symbol_svg(vehicle.symbol, vehicle.fix.heading, vehicle.colour),
                                   Wt::TextFormat::UnsafeXHTML);
     vehicle.label = widget->addNew<Wt::WText>(Wt::WString::fromUTF8(name), Wt::TextFormat::Plain);
     vehicle.label->setStyleClass("map-vehicle-label");
@@ -688,7 +786,8 @@ void goby::apps::zeromq::LiaisonMap::add_vehicle_ui(const std::string& name, Veh
     // every vehicle sorted before this one already has a row
     const int index = std::distance(vehicles_.begin(), vehicles_.find(name));
     vehicle.row = vehicle_table_->insertRow(index + vehicle_table_->headerCount());
-    for (int column = 0; column < Vehicle::COLUMN_COUNT; ++column)
+    vehicle.cells.resize(column_shown_.size());
+    for (int column = 0, n = column_shown_.size(); column < n; ++column)
     {
         auto* cell = vehicle.row->elementAt(column);
         vehicle.cells[column] = cell->addNew<Wt::WText>();
@@ -721,7 +820,7 @@ void goby::apps::zeromq::LiaisonMap::update_vehicle_ui(const std::string& name, 
 
         if (vehicle.fix_changed)
             vehicle.marker->move(Wt::WLeafletMap::Coordinate(fix.lat, fix.lon));
-        vehicle.arrow->setText(arrow_svg(fix.heading, vehicle_colour(fix.type)));
+        vehicle.arrow->setText(symbol_svg(vehicle.symbol, fix.heading, vehicle.colour));
         if (has_depth_gauge(fix))
             vehicle.depth_gauge->setText(depth_gauge_svg(fix.depth));
         vehicle.depth_gauge->setHidden(!show_depth_ || !has_depth_gauge(fix));
@@ -741,6 +840,15 @@ void goby::apps::zeromq::LiaisonMap::update_vehicle_ui(const std::string& name, 
         {
             vehicle.cells[column]->setText(format_number("%.1f", value));
             if (!std::isnan(value) && !column_shown_[column])
+                show_column(column);
+        }
+        for (std::size_t i = 0; i < extra_columns_.size(); ++i)
+        {
+            const int column = Vehicle::COLUMN_COUNT + i;
+            auto it = fix.columns.find(extra_columns_[i]);
+            const bool has_value = it != fix.columns.end();
+            vehicle.cells[column]->setText(Wt::WString::fromUTF8(has_value ? it->second : "-"));
+            if (has_value && !column_shown_[column])
                 show_column(column);
         }
         vehicle.cells[Vehicle::COLUMN_NAME]->setToolTip(Wt::WString::fromUTF8(
@@ -779,8 +887,8 @@ std::string goby::apps::zeromq::LiaisonMap::track_js(const std::string& name, Ve
     const auto now = std::chrono::steady_clock::now();
     std::ostringstream js;
     js << std::fixed << std::setprecision(7) << "m.gobyTrack("
-       << Wt::WWebWidget::jsStringLiteral(name) << ",'" << vehicle_colour(vehicle.fix.type)
-       << "',[";
+       << Wt::WWebWidget::jsStringLiteral(name) << ","
+       << Wt::WWebWidget::jsStringLiteral(vehicle.colour) << ",[";
     for (auto it = vehicle.unsent_track.begin(); it != vehicle.unsent_track.end(); ++it)
     {
         const auto age_ms =
@@ -788,10 +896,74 @@ std::string goby::apps::zeromq::LiaisonMap::track_js(const std::string& name, Ve
         js << (it == vehicle.unsent_track.begin() ? "" : ",") << "[" << it->position.first << ","
            << it->position.second << "," << age_ms << "]";
     }
-    js << "]," << map_cfg_.track_length() << "," << trail_seconds() << ");";
+    js << "]," << map_cfg_.track_length() << "," << trail_seconds() << ","
+       << Wt::WWebWidget::jsStringLiteral(vehicle.layer_class) << ");";
 
     vehicle.unsent_track.clear();
     return js.str();
+}
+
+std::string goby::apps::zeromq::LiaisonMap::ellipse_js(const std::string& name, Vehicle& vehicle)
+{
+    const auto& fix = vehicle.fix;
+    const bool valid = fix.ellipse_major > 0 && fix.ellipse_minor > 0;
+    if (!valid && !vehicle.ellipse_drawn)
+        return "";
+    vehicle.ellipse_drawn = valid;
+    return "m.gobyEllipse(" + Wt::WWebWidget::jsStringLiteral(name) + "," +
+           Wt::WWebWidget::jsStringLiteral(vehicle.layer_class) + "," +
+           Wt::WWebWidget::jsStringLiteral(vehicle.colour) + "," + js_number(fix.lat) + "," +
+           js_number(fix.lon) + "," + js_number(fix.ellipse_major) + "," +
+           js_number(fix.ellipse_minor) + "," +
+           js_number(std::isnan(fix.ellipse_orientation) ? 0 : fix.ellipse_orientation) + ");";
+}
+
+std::string goby::apps::zeromq::LiaisonMap::layer_class(const std::string& layer)
+{
+    auto it = std::find(layers_.begin(), layers_.end(), layer);
+    const int id = std::distance(layers_.begin(), it);
+    if (it == layers_.end())
+    {
+        layers_.push_back(layer);
+        pending_js_ += "m.gobyEntityLayer(" + std::to_string(id) + "," +
+                       Wt::WWebWidget::jsStringLiteral(layer) + ");";
+    }
+    return "map-layer-" + std::to_string(id);
+}
+
+void goby::apps::zeromq::LiaisonMap::apply_style(Vehicle& vehicle)
+{
+    const auto& fix = vehicle.fix;
+    std::string colour = vehicle_colour(fix.type);
+    Symbol symbol = default_symbol(fix.type);
+    bool hidden = false;
+    for (const auto& rule : style_rules_)
+    {
+        const auto& style = rule.cfg;
+        if (rule.name_regex && !std::regex_match(fix.name, *rule.name_regex))
+            continue;
+        if (style.type_size() > 0 &&
+            std::find(style.type().begin(), style.type().end(), fix.type) == style.type().end())
+            continue;
+        if (style.has_layer() && style.layer() != fix.layer)
+            continue;
+
+        if (style.has_colour())
+            colour = safe_colour(style.colour(), colour);
+        if (style.has_symbol())
+            symbol = style.symbol();
+        if (style.has_hidden())
+            hidden = style.hidden();
+    }
+    vehicle.colour = colour;
+    vehicle.symbol = symbol;
+
+    if (hidden != vehicle.hidden && vehicle.marker)
+    {
+        vehicle.marker_widget->setHidden(hidden);
+        vehicle.row->setHidden(hidden);
+    }
+    vehicle.hidden = hidden;
 }
 
 void goby::apps::zeromq::LiaisonMap::run_map_js(const std::string& js)
@@ -832,19 +1004,21 @@ void goby::apps::zeromq::LiaisonMap::fit_all()
     if (!map_ || vehicles_.empty())
         return;
 
-    const bool all_stale = std::all_of(vehicles_.begin(), vehicles_.end(),
-                                       [](const auto& v) { return v.second.stale; });
+    const bool all_stale = std::all_of(vehicles_.begin(), vehicles_.end(), [](const auto& v)
+                                       { return v.second.hidden || v.second.stale; });
 
     double south = 90, north = -90, west = 180, east = -180;
     for (const auto& [name, vehicle] : vehicles_)
     {
-        if (vehicle.stale && !all_stale)
+        if (vehicle.hidden || (vehicle.stale && !all_stale))
             continue;
         south = std::min(south, vehicle.fix.lat);
         north = std::max(north, vehicle.fix.lat);
         west = std::min(west, vehicle.fix.lon);
         east = std::max(east, vehicle.fix.lon);
     }
+    if (south > north)
+        return;
 
     set_following("");
 

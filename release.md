@@ -19,6 +19,7 @@
 
 - The Map tab's height can be dragged, and is remembered per browser. Expand fits the map to the window and Full screen fills the screen; `map_fill_window` starts the map fitted ([#491](https://github.com/GobySoft/goby3/pull/491)).
 - `goby_liaison` keeps the Map tab's positions from when it starts, so a page opened later shows earlier tracks and every browser shows the same; `history_seconds` sets how long track points are kept. The map's script is now `js/liaison_map.js` in the docroot ([#492](https://github.com/GobySoft/goby3/pull/492)).
+- The Map tab takes positions and list columns from any message through a `MAPPED` source's field paths, in lat/lon or local x/y. Each source has its own layer (e.g. Contacts), symbols follow the vehicle type, `style` rules set colour, symbol or hide vehicles, and uncertainty ellipses are drawn ([#482](https://github.com/GobySoft/goby3/issues/482)).
 
 ### Documentation
 

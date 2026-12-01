@@ -31,6 +31,8 @@
 #include <filesystem> // for path
 #include <map>        // for map
 #include <memory>     // for shared_ptr
+#include <optional>   // for optional
+#include <regex>      // for regex
 #include <string>     // for string
 #include <utility>    // for pair
 #include <vector>     // for vector
@@ -83,6 +85,12 @@ class LiaisonMap : public goby::zeromq::LiaisonContainer
         std::chrono::steady_clock::time_point received;
         bool fix_changed{true};
         bool stale{false};
+        bool hidden{false};
+        std::string colour;
+        protobuf::ProtobufMapConfig::Style::Symbol symbol{
+            protobuf::ProtobufMapConfig::Style::ARROW};
+        std::string layer_class;
+        bool ellipse_drawn{false};
 
         std::deque<TrackPoint> unsent_track;
 
@@ -107,9 +115,10 @@ class LiaisonMap : public goby::zeromq::LiaisonContainer
             COLUMN_X,
             COLUMN_Y,
             COLUMN_AGE,
+            // then the configured columns
             COLUMN_COUNT
         };
-        std::array<Wt::WText*, COLUMN_COUNT> cells{};
+        std::vector<Wt::WText*> cells;
     };
 
     void focus() override;
@@ -133,6 +142,9 @@ class LiaisonMap : public goby::zeromq::LiaisonContainer
     std::string label_text(const std::string& name, const Vehicle& vehicle,
                            std::chrono::steady_clock::duration age) const;
     std::string track_js(const std::string& name, Vehicle& vehicle);
+    std::string ellipse_js(const std::string& name, Vehicle& vehicle);
+    std::string layer_class(const std::string& layer);
+    void apply_style(Vehicle& vehicle);
     void run_map_js(const std::string& js);
     void update_timer();
 
@@ -168,7 +180,19 @@ class LiaisonMap : public goby::zeromq::LiaisonContainer
     std::string js_setup_;
     Wt::WTable* vehicle_table_{nullptr};
     // columns only some sources fill are hidden until a vehicle has a value for them
-    std::array<bool, Vehicle::COLUMN_COUNT> column_shown_{};
+    std::vector<bool> column_shown_;
+    const std::vector<std::string> extra_columns_;
+    // entity layers, in the order this session met them: the index names their CSS class
+    std::vector<std::string> layers_;
+    std::string pending_js_;
+    struct StyleRule
+    {
+        std::optional<std::regex> name_regex;
+        protobuf::ProtobufMapConfig::Style cfg;
+    };
+    std::vector<StyleRule> style_rules_;
+    Wt::WText* problems_text_{nullptr};
+    std::size_t problems_shown_{0};
     Wt::WText* waiting_text_{nullptr};
     Wt::WComboBox* follow_box_{nullptr};
     Wt::WPushButton* pause_button_{nullptr};

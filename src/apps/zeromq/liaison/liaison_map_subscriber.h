@@ -41,6 +41,10 @@ namespace middleware
 {
 class SerializationSubscriptionRegex;
 } // namespace middleware
+namespace util
+{
+class UTMGeodesy;
+} // namespace util
 
 namespace apps
 {
@@ -61,6 +65,7 @@ class MapSubscriber
     {
       public:
         Thread(const protobuf::LiaisonConfig& cfg, std::shared_ptr<MapStore> store);
+        ~Thread() override;
 
       private:
         void loop() override { store_->trim(); }
@@ -68,6 +73,8 @@ class MapSubscriber
 
       private:
         std::shared_ptr<MapStore> store_;
+        // used only by this thread: the conversion is not thread safe
+        std::unique_ptr<goby::util::UTMGeodesy> geodesy_;
         std::vector<std::shared_ptr<goby::middleware::SerializationSubscriptionRegex>>
             subscriptions_;
     };

@@ -15,6 +15,8 @@
         installLayerControl(m);
         installTileLayers(m, opts.tiles);
         installTracks(m);
+        installEntityLayers(m);
+        installEllipses(m);
         installEnc(m);
         // panning programmatically also moves the map, so only a drag means the viewer took over
         m.on('dragstart', opts.onDrag);
@@ -130,13 +132,13 @@
                 t.setLatLngs(t.all.slice(i).map(function (q) { return q.ll; }));
             }
         };
-        // points: [lat, lon, age in ms]; N: most points kept
-        m.gobyTrack = function (name, colour, points, N, S) {
+        // points: [lat, lon, age in ms]; N: most points kept; cls: the vehicle's layer class
+        m.gobyTrack = function (name, colour, points, N, S, cls) {
             var t = m.gobyTracks[name];
             if (!t) {
                 t = m.gobyTracks[name] = L.polyline([], {
                     color: colour, weight: 2, opacity: 0.8, interactive: false,
-                    className: 'map-track'
+                    className: 'map-track ' + cls
                 }).addTo(m);
                 t.all = [];
             }
@@ -155,6 +157,58 @@
                 m.gobyTracks[n].all = [];
                 m.gobyTracks[n].setLatLngs([]);
             }
+        };
+    }
+
+    // Vehicles, contacts and the like are Wt markers, not Leaflet layers, so each entity layer is
+    // an empty layer group in the layer control that hides its members (markers, tracks and
+    // ellipses, which carry the class map-layer-<id>) by a class on the map's container.
+    function installEntityLayers(m) {
+        m.gobyEntityLayers = {};
+        m.gobyEntityLayer = function (id, name) {
+            if (m.gobyEntityLayers[id])
+                return;
+            var style = document.createElement('style');
+            style.textContent = '.goby-hide-layer-' + id + ' .map-layer-' + id +
+                ' { display: none !important; }';
+            document.head.appendChild(style);
+            var group = L.layerGroup();
+            var container = m.getContainer();
+            group.on('add', function () { container.classList.remove('goby-hide-layer-' + id); });
+            group.on('remove', function () { container.classList.add('goby-hide-layer-' + id); });
+            container.classList.add('goby-hide-layer-' + id);
+            m.gobyEntityLayers[id] = group;
+            m.gobyAddOverlay(group, name, true);
+        };
+    }
+
+    // Uncertainty ellipses: semi-axes a, b in metres, the major axis along bearing deg
+    function installEllipses(m) {
+        m.gobyEllipses = {};
+        m.gobyEllipse = function (name, cls, colour, lat, lon, a, b, deg) {
+            var e = m.gobyEllipses[name];
+            if (!(a > 0 && b > 0 && isFinite(lat) && isFinite(lon))) {
+                if (e) {
+                    m.removeLayer(e);
+                    delete m.gobyEllipses[name];
+                }
+                return;
+            }
+            var theta = deg * Math.PI / 180, perMetre = 180 / Math.PI / 6371e3, points = [];
+            for (var i = 0; i < 48; ++i) {
+                var t = 2 * Math.PI * i / 48, x = a * Math.cos(t), y = b * Math.sin(t);
+                var east = x * Math.sin(theta) + y * Math.cos(theta);
+                var north = x * Math.cos(theta) - y * Math.sin(theta);
+                points.push([lat + north * perMetre,
+                             lon + east * perMetre / Math.cos(lat * Math.PI / 180)]);
+            }
+            if (!e)
+                e = m.gobyEllipses[name] = L.polygon(points, {
+                    color: colour, weight: 1, fillOpacity: 0.12, interactive: false,
+                    className: 'map-ellipse ' + cls
+                }).addTo(m);
+            else
+                e.setLatLngs(points);
         };
     }
 

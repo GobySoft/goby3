@@ -225,6 +225,7 @@ tr.map-vehicle-row.followed { background-color: #d6eef6; }
 tr.map-vehicle-row.stale { color: gray; }
 
 span.map-waiting { display: block; padding: 6px 4px; color: gray; }
+span.map-problems { display: block; white-space: pre-line; padding: 4px 6px; margin-bottom: 6px; color: #8a4b00; background: #fff4e0; border-left: 3px solid #e3a034; }
 div.map-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-bottom: 6px; }
 input.map-trail { width: 10em; }
 span.map-trail-points { min-width: 6em; color: #666; }

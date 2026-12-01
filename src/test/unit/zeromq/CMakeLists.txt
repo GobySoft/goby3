@@ -17,4 +17,5 @@ add_subdirectory(poller_attach_test)
 
 if(enable_wt)
   add_subdirectory(liaison_map_store)
+  add_subdirectory(liaison_map_source)
 endif()
