@@ -131,7 +131,10 @@ job-template-amd64: &job-template-amd64
           - /root/.ccache
     - run: &run-tests
         name: Run tests
-        command: cd build && ctest --output-on-failure
+        # the tests that share a port or file hold a RESOURCE_LOCK, so the rest can overlap
+        command: cd build && ctest --output-on-failure -j4 --output-junit ctest-junit.xml
+    - store_test_results: &store-test-results
+        path: build/ctest-junit.xml
 
 job-template-deb-amd64: &job-template-deb-amd64
   <<: *job-template-amd64
@@ -547,6 +550,7 @@ jobs:
       - run: *run-ccache-finish
       - save_cache: *save-ccache
       - run: *run-tests
+      - store_test_results: *store-test-results
 
   # The only job with Julia. Everything the Julia bindings need is here rather than in the
   # images, so the other jobs keep building without it exactly as before. Nothing but this
@@ -686,6 +690,7 @@ jobs:
       - run: *run-ccache-finish
       - save_cache: *save-ccache
       - run: *run-tests
+      - store_test_results: *store-test-results
 
   amd64-bookworm-deb-build:
     <<: *job-template-deb-amd64
