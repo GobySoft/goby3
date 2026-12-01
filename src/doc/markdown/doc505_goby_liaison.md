@@ -77,6 +77,8 @@ The `pb_commander_config` block informs `goby_liaison` of the messages to load a
 				- from: external_data field (fully qualified using '.' separator)
 				- to: Commander message field (fully qualified using '.' separator)
 
+`goby_liaison` subscribes to each `external_data` group from when it starts, once for every browser, and keeps what arrives in the `sqlite3_database`. A message that arrives before anyone opens the command in Commander can still be loaded into it, with the "load" button beside each field a `translate` fills.
+
 When using the LAYER_INTERPROCESS version of `goby_liaison`'s Commander, this is equivalent to a GUI version of the command line tool `goby zeromq publish`.
 
 

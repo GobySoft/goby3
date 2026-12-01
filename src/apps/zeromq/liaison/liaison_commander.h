@@ -26,14 +26,17 @@
 #define GOBY_APPS_ZEROMQ_LIAISON_LIAISON_COMMANDER_H
 
 #include <algorithm>     // for max
+#include <atomic>        // for atomic
 #include <cstdint>       // for uint64_t
 #include <deque>         // for deque
+#include <exception>     // for exception_ptr
 #include <functional>    // for _Bind, bind
 #include <map>           // for operator!=
 #include <memory>        // for allocator
 #include <mutex>         // for mutex
 #include <set>           // for set
 #include <string>        // for string
+#include <thread>        // for thread
 #include <tuple>         // for tuple
 #include <unordered_map> // for unordered_...
 #include <utility>       // for pair
@@ -165,6 +168,35 @@ struct CommandEntry
 
 class CommanderCommsThread;
 
+/// Subscribes once for the whole goby_liaison, from when it starts, to every external_data the
+/// Commander is configured with, and records what arrives for every browser's Commander tab
+class CommanderExternalData
+{
+  public:
+    CommanderExternalData(const protobuf::LiaisonConfig& cfg);
+    ~CommanderExternalData();
+
+    CommanderExternalData(const CommanderExternalData&) = delete;
+    CommanderExternalData& operator=(const CommanderExternalData&) = delete;
+
+    /// Whether cfg has any external_data to subscribe to
+    static bool configured(const protobuf::LiaisonConfig& cfg);
+
+  private:
+    class Thread : public goby::zeromq::SimpleThread<protobuf::LiaisonConfig>
+    {
+      public:
+        Thread(const protobuf::LiaisonConfig& cfg);
+
+      private:
+        Wt::Dbo::Session session_;
+    };
+
+    std::atomic<bool> alive_{true};
+    std::exception_ptr exception_;
+    std::thread thread_;
+};
+
 class LiaisonCommander
     : public goby::zeromq::LiaisonContainerWithComms<LiaisonCommander, CommanderCommsThread>
 {
@@ -179,6 +211,16 @@ class LiaisonCommander
     void unfocus() override { commander_timer_.stop(); }
 
     friend class CommanderCommsThread;
+    friend class CommanderExternalData;
+
+    /// Connects session to the shared database, opening it on first use
+    static void open_database(Wt::Dbo::Session& session,
+                              const protobuf::ProtobufCommanderConfig& cfg);
+    /// Records msg as external data for the command affiliated_name
+    static void record_external_data(Wt::Dbo::Session& session, const std::string& affiliated_name,
+                                     const std::string& type, const std::string& group,
+                                     const google::protobuf::Message& msg);
+
     void display_notify_subscription(const std::vector<unsigned char>& data, int scheme,
                                      const std::string& type, const std::string& group,
                                      const goby::apps::zeromq::protobuf::ProtobufCommanderConfig::
@@ -339,9 +381,6 @@ class LiaisonCommander
                                         const std::shared_ptr<google::protobuf::Message>& message,
                                         const std::string& group, const std::string& layer);
 
-            void handle_external_data(std::string type, std::string group,
-                                      const std::shared_ptr<const google::protobuf::Message>& msg);
-
             std::string create_field_hierarchy(const google::protobuf::FieldDescriptor* field_desc);
 
             std::shared_ptr<google::protobuf::Message> message_;
@@ -368,8 +407,6 @@ class LiaisonCommander
             std::map<std::string, std::map<std::string, ExternalDataMeta>>
                 externally_loadable_fields_;
 
-            std::set<const google::protobuf::Descriptor*> external_types_;
-
             Wt::WGroupBox* message_tree_box_;
             Wt::WTreeTable* message_tree_table_;
 
@@ -388,6 +425,7 @@ class LiaisonCommander
             Wt::WTreeView* external_data_table_;
 
             boost::posix_time::ptime last_reload_time_;
+            std::uint64_t external_data_version_{0};
 
             std::shared_ptr<Wt::WDialog> database_dialog_;
 
@@ -454,6 +492,8 @@ class LiaisonCommander
     static std::mutex dbo_mutex_;
     static bool sqlite3_initialized_;
     static std::unique_ptr<Wt::Dbo::FixedSqlConnectionPool> connection_pool_;
+    // advances each time external data is recorded, for the open commands to reload
+    static std::atomic<std::uint64_t> external_data_version_;
 };
 
 class CommanderCommsThread : public goby::zeromq::LiaisonCommsThread<LiaisonCommander>

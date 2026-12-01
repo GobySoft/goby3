@@ -68,6 +68,7 @@
 #endif
 #include "goby/util/dccl_compat.h"
 
+#include "liaison_commander.h"      // for CommanderExternalData
 #include "liaison_map_store.h"      // for MapStore
 #include "liaison_map_subscriber.h" // for MapSubscriber
 #include "liaison_wt_thread.h"      // for Liaiso...
@@ -101,6 +102,7 @@ class Liaison : public goby::zeromq::MultiThreadApplication<protobuf::LiaisonCon
         terminating_ = true;
         wt_server_.stop();
         map_subscriber_.reset();
+        commander_external_data_.reset();
     }
 
     void loop() override;
@@ -114,6 +116,7 @@ class Liaison : public goby::zeromq::MultiThreadApplication<protobuf::LiaisonCon
     Wt::WServer wt_server_;
     std::shared_ptr<MapStore> map_store_;
     std::unique_ptr<MapSubscriber> map_subscriber_;
+    std::unique_ptr<CommanderExternalData> commander_external_data_;
     std::atomic<bool> terminating_{false};
     std::function<void()> expire_sessions_;
 };
@@ -192,6 +195,10 @@ goby::apps::zeromq::Liaison::Liaison()
                 load_proto_file(iter->path().string());
         }
     }
+
+    // from startup, so data that arrives before Commander is opened is there to load
+    if (cfg().add_commander_tab() && CommanderExternalData::configured(cfg()))
+        commander_external_data_ = std::make_unique<CommanderExternalData>(cfg());
 
     // from startup, so a page opened later shows the tracks from before it
     if (cfg().add_map_tab())
