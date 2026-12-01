@@ -250,7 +250,7 @@ class LiaisonCommander
             void load_groups(const google::protobuf::Descriptor* desc);
             void load_external_data(const google::protobuf::Descriptor* desc);
 
-            void set_time_field(Wt::WFormWidget* value_field,
+            void set_time_field(Wt::WFormWidget* value_field, google::protobuf::Message* message,
                                 const google::protobuf::FieldDescriptor* field_desc);
 
             /* void queue_default_value_field( */
@@ -258,6 +258,7 @@ class LiaisonCommander
             /*     const google::protobuf::FieldDescriptor* field_desc); */
 
             void dccl_default_value_field(std::unique_ptr<Wt::WFormWidget>& value_field,
+                                          google::protobuf::Message* message,
                                           const google::protobuf::FieldDescriptor* field_desc);
 
             void dccl_default_modify_field(std::unique_ptr<Wt::WFormWidget>& modify_field,
@@ -346,7 +347,9 @@ class LiaisonCommander
 
             std::shared_ptr<google::protobuf::Message> message_;
 
-            std::map<Wt::WFormWidget*, const google::protobuf::FieldDescriptor*> time_fields_;
+            std::map<Wt::WFormWidget*, std::pair<google::protobuf::Message*,
+                                                 const google::protobuf::FieldDescriptor*>>
+                time_fields_;
             std::uint64_t latest_time_;
 
             Wt::WContainerWidget* group_div_;
