@@ -30,6 +30,11 @@ add_custom_command(OUTPUT ${goby_SHARE_DIR}/goby/doc/html/index.html
   WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/src/doc/markdown
 )
 
+set(doc_mathjax_relpath "" CACHE STRING "Location of MathJax for the HTML documentation, e.g. /usr/share/javascript/mathjax (empty: Doxygen's default CDN)")
+if(doc_mathjax_relpath)
+  set(DOXYGEN_MATHJAX_RELPATH "MATHJAX_RELPATH = ${doc_mathjax_relpath}")
+endif()
+
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/goby-dev.doxy.in ${CMAKE_CURRENT_BINARY_DIR}/goby-dev.doxy @ONLY)
 
 option(build_doc_pdf "Build PDF Developers Documentation" OFF)
