@@ -15,12 +15,18 @@
 - `goby test run` prints each part of its report as it finishes when stdout is a terminal, with a line naming the run in progress; `--progress true|false` overrides ([#494](https://github.com/GobySoft/goby3/pull/494)).
 - `goby_clang_tool -gen -interthread-manifest` adds a Julia or Python application's declared interthread to its interface file, and draws each outer-layer call on the thread its `interface.yml` gives; `goby_add_julia_app()` and `goby_add_python_app()` write the manifest and pass it on. `goby interface` draws each task or thread and validates its subscriptions ([#484](https://github.com/GobySoft/goby3/issues/484)).
 
+### Liaison
+
+- The Map tab's height can be dragged, and is remembered per browser. Expand fits the map to the window and Full screen fills the screen; `map_fill_window` starts the map fitted ([#491](https://github.com/GobySoft/goby3/pull/491)).
+- `goby_liaison` keeps the Map tab's positions from when it starts, so a page opened later shows earlier tracks and every browser shows the same; `history_seconds` sets how long track points are kept. The map's script is now `js/liaison_map.js` in the docroot ([#492](https://github.com/GobySoft/goby3/pull/492)).
+
 ### Documentation
 
 - `-Ddoc_mathjax_relpath=` sets where the HTML documentation loads MathJax from, e.g. `/usr/share/javascript/mathjax` for offline docs; unset, Doxygen's default CDN is used ([#478](https://github.com/GobySoft/goby3/issues/478)).
 
 ### Bugs
 
+- Fixed a position with a NaN latitude or longitude stopping the Liaison Map tab from updating; such positions are now ignored ([#481](https://github.com/GobySoft/goby3/issues/481)).
 - `goby_liaison` opens the tab a URL names (e.g. `http://host:port/map`) instead of always the first tab ([#490](https://github.com/GobySoft/goby3/pull/490)).
 - Fixed a Julia task that subscribed twice to an INTERTHREAD group receiving each message twice per callback, and one full INTERTHREAD subscription stalling every other group ([#485](https://github.com/GobySoft/goby3/issues/485)).
 

@@ -111,7 +111,11 @@ The `goby_liaison` Map shows the vehicles reporting on the *interprocess* layer,
 
 Positions come from `goby.middleware.frontseat.protobuf.NodeStatus` on `goby::middleware::frontseat::node_status`, as published by `goby_frontseat_interface`. Vehicles are named by `NodeStatus.name`. Positions received over the *intervehicle* layer must be republished on *interprocess* to be shown.
 
-The list below the map shows each vehicle's heading, speed, depth, latitude and longitude, and the age of its last position, plus its pitch, roll, altitude and local x and y once any vehicle reports them. Click a row to centre on that vehicle, or choose it under Follow to keep it centred (dragging the map stops following). Vehicles that have not reported for `stale_timeout_seconds` are faded and show their age beside their name; Show age does this for every vehicle. The Trail slider sets how far back each track is drawn, from Off through 30 s to 2 h, or All; points age out of the trail even when a vehicle stops reporting. Show depth adds a gauge beside each vehicle below the surface: the surface at the top, 5000 m at the bottom on a log scale, with ticks at 10, 100 and 1000 m. Tracks start when the browser opens the page.
+The list below the map shows each vehicle's heading, speed, depth, latitude and longitude, and the age of its last position, plus its pitch, roll, altitude and local x and y once any vehicle reports them. Click a row to centre on that vehicle, or choose it under Follow to keep it centred (dragging the map stops following). Vehicles that have not reported for `stale_timeout_seconds` are faded and show their age beside their name; Show age does this for every vehicle. The Trail slider sets how far back each track is drawn, from Off through 30 s to 2 h, or All; points age out of the trail even when a vehicle stops reporting. Show depth adds a gauge beside each vehicle below the surface: the surface at the top, 5000 m at the bottom on a log scale, with ticks at 10, 100 and 1000 m.
+
+`goby_liaison` keeps the positions it receives from when it starts, each track point for `history_seconds`, so a page opened later shows the tracks from before it and every browser shows the same vehicles and tracks. Clear tracks clears this browser's view only; reloading the page shows the kept tracks again.
+
+Drag the bar under the map to change its height, which the browser remembers. Expand fits the map to the window below the controls (Restore returns it to the dragged height), and Full screen fills the screen with the map and its controls (Esc leaves).
 
 Add ENC uploads an S-57 electronic navigational chart: a cell's `.000` file, or a `.zip` of cells such as those NOAA publishes. Liaison stores it under `enc_dir`, converts it with GDAL's `ogr2ogr` (which must be on the `PATH`, e.g. from `gdal-bin`), and draws it for every viewer as an overlay named after the cell: depth areas, land, contours, and aids to navigation and hazards with their names on hover. The soundings of every cell are a separate overlay, ENC soundings, shown from zoom 15, with the depth units each cell declares named in the map's corner. This is a simplified display for situational awareness, not a certified chart. Uploads are limited by Wt's `max-request-size`, set to 128 MB in the docroot's `wt_config.xml`.
 
@@ -122,6 +126,7 @@ Add ENC uploads an S-57 electronic navigational chart: a cell's `.000` file, or 
 		+ name_override: Vehicle name for messages without one (always used for GPSD_TPV). Defaults to this platform's name.
 	- fit_on_first_fix: Zoom to the first vehicle position received. Defaults to true.
 	- track_length: Most track points kept per vehicle. Defaults to 5000.
+	- history_seconds: How long each track point is kept. 0 or negative keeps up to `track_length` points however old. Defaults to 7200.
 	- track_min_move_meters: Minimum movement before a new track point is added. Defaults to 1.
 	- stale_timeout_seconds: Defaults to 60.
 	- show_age: Start with Show age checked. Defaults to false.
@@ -143,9 +148,10 @@ Add ENC uploads an S-57 electronic navigational chart: a cell's `.000` file, or 
 	- enc_upload: Offer Add ENC. Defaults to true.
 	- enc_dir: Where uploaded ENCs are kept. Defaults to `$HOME/.goby/liaison/enc`.
 	- initial_lat, initial_lon, initial_zoom: Initial view.
-	- map_height: in pixels
+	- map_height: Height of the map in pixels until the viewer drags it. Defaults to 600.
+	- map_fill_window: Start with the map fitted to the window, as Expand does. Defaults to false.
 
-Leaflet itself is served from the docroot so the map works without network access. `goby_liaison` passes the docroot's `wt_config.xml` to Wt, which sets the `leafletJSURL` and `leafletCSSURL` properties. If you set `WT_CONFIG_XML` or pass `--config` in `additional_wt_http_params`, that file is used instead and must set these two properties for the map to load. If these point at a CDN that the browser cannot reach, opening the Map tab stops that browser's Liaison session (reload to recover).
+Leaflet itself is served from the docroot so the map works without network access, as is the map's own script, `js/liaison_map.js`. `goby_liaison` passes the docroot's `wt_config.xml` to Wt, which sets the `leafletJSURL` and `leafletCSSURL` properties. If you set `WT_CONFIG_XML` or pass `--config` in `additional_wt_http_params`, that file is used instead and must set these two properties for the map to load. If these point at a CDN that the browser cannot reach, opening the Map tab stops that browser's Liaison session (reload to recover).
 
 ## Writing your own tab
 

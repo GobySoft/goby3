@@ -14,3 +14,7 @@ add_subdirectory(multi_thread_app2)
 
 add_subdirectory(zeromq_intermodule_and_interprocess)
 add_subdirectory(poller_attach_test)
+
+if(enable_wt)
+  add_subdirectory(liaison_map_store)
+endif()

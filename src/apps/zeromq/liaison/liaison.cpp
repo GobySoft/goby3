@@ -68,7 +68,9 @@
 #endif
 #include "goby/util/dccl_compat.h"
 
-#include "liaison_wt_thread.h" // for Liaiso...
+#include "liaison_map_store.h"      // for MapStore
+#include "liaison_map_subscriber.h" // for MapSubscriber
+#include "liaison_wt_thread.h"      // for Liaiso...
 
 namespace Wt
 {
@@ -98,6 +100,7 @@ class Liaison : public goby::zeromq::MultiThreadApplication<protobuf::LiaisonCon
     {
         terminating_ = true;
         wt_server_.stop();
+        map_subscriber_.reset();
     }
 
     void loop() override;
@@ -109,6 +112,8 @@ class Liaison : public goby::zeromq::MultiThreadApplication<protobuf::LiaisonCon
 
   private:
     Wt::WServer wt_server_;
+    std::shared_ptr<MapStore> map_store_;
+    std::unique_ptr<MapSubscriber> map_subscriber_;
     std::atomic<bool> terminating_{false};
     std::function<void()> expire_sessions_;
 };
@@ -188,6 +193,13 @@ goby::apps::zeromq::Liaison::Liaison()
         }
     }
 
+    // from startup, so a page opened later shows the tracks from before it
+    if (cfg().add_map_tab())
+    {
+        map_store_ = std::make_shared<MapStore>(cfg().pb_map_config());
+        map_subscriber_ = std::make_unique<MapSubscriber>(cfg(), map_store_);
+    }
+
     try
     {
         std::string doc_root;
@@ -205,7 +217,7 @@ goby::apps::zeromq::Liaison::Liaison()
             throw(std::runtime_error("No valid docroot found for Goby Liaison. Set docroot to the "
                                      "valid path to what is normally /usr/share/goby/liaison"));
 
-        std::string static_resources = "/css,/fonts,/images,/resources,/leaflet,/tiles";
+        std::string static_resources = "/css,/fonts,/images,/resources,/leaflet,/tiles,/js";
 
         // docroot wt_config.xml points WLeafletMap at the bundled Leaflet, so the map works offline
         std::string wt_config_param;
@@ -235,7 +247,7 @@ goby::apps::zeromq::Liaison::Liaison()
         wt_server_.addEntryPoint(
             Wt::EntryPointType::Application,
             [this](const Wt::WEnvironment& env) -> std::unique_ptr<Wt::WApplication>
-            { return std::make_unique<LiaisonWtThread>(env, this->cfg()); });
+            { return std::make_unique<LiaisonWtThread>(env, this->cfg(), map_store_); });
 
         if (!wt_server_.start())
         {

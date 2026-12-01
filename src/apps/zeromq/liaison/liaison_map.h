@@ -26,10 +26,9 @@
 
 #include <array>      // for array
 #include <chrono>     // for steady_clock
-#include <cmath>      // for NAN
+#include <cstdint>    // for uint64_t
 #include <deque>      // for deque
 #include <filesystem> // for path
-#include <functional> // for function
 #include <map>        // for map
 #include <memory>     // for shared_ptr
 #include <string>     // for string
@@ -40,11 +39,11 @@
 #include <Wt/WSignal.h>     // for JSignal
 #include <Wt/WTimer.h>      // for WTimer
 
-#include "goby/middleware/protobuf/frontseat_data.pb.h" // for VehicleType
-#include "goby/zeromq/liaison/liaison_container.h"      // for LiaisonContainerWithComms
-#include "goby/zeromq/protobuf/liaison_config.pb.h"     // for LiaisonConfig
+#include "goby/zeromq/liaison/liaison_container.h"  // for LiaisonContainer
+#include "goby/zeromq/protobuf/liaison_config.pb.h" // for LiaisonConfig
 
-#include "liaison_map_enc.h" // for enc::Cell
+#include "liaison_map_enc.h"   // for enc::Cell
+#include "liaison_map_store.h" // for MapStore
 
 namespace Wt
 {
@@ -60,40 +59,14 @@ class WText;
 
 namespace goby
 {
-namespace middleware
-{
-class SerializationSubscriptionRegex;
-} // namespace middleware
-
 namespace apps
 {
 namespace zeromq
 {
-struct VehicleFix
-{
-    std::string name;
-    double lat{0};
-    double lon{0};
-    double heading{NAN}; // degrees
-    double speed{NAN};   // m/s
-    double depth{NAN};   // m
-    double pitch{NAN};   // degrees
-    double roll{NAN};    // degrees
-    double altitude{NAN}; // m
-    double x{NAN};        // m, local
-    double y{NAN};        // m, local
-    goby::middleware::frontseat::protobuf::VehicleType type{
-        goby::middleware::frontseat::protobuf::UNKNOWN};
-};
-
-class MapCommsThread;
-
-class LiaisonMap : public goby::zeromq::LiaisonContainerWithComms<LiaisonMap, MapCommsThread>
+class LiaisonMap : public goby::zeromq::LiaisonContainer
 {
   public:
-    LiaisonMap(const protobuf::LiaisonConfig& cfg);
-
-    void handle_fix(const VehicleFix& fix);
+    LiaisonMap(const protobuf::LiaisonConfig& cfg, std::shared_ptr<const MapStore> store);
 
   private:
     using LatLon = std::pair<double, double>;
@@ -112,8 +85,6 @@ class LiaisonMap : public goby::zeromq::LiaisonContainerWithComms<LiaisonMap, Ma
         bool stale{false};
 
         std::deque<TrackPoint> unsent_track;
-        LatLon last_track_point;
-        bool has_track_point{false};
 
         Wt::WLeafletMap::WidgetMarker* marker{nullptr};
         Wt::WContainerWidget* marker_widget{nullptr};
@@ -146,14 +117,14 @@ class LiaisonMap : public goby::zeromq::LiaisonContainerWithComms<LiaisonMap, Ma
 
     void create_map();
     void create_controls(Wt::WContainerWidget* parent);
+    std::string map_size_js() const;
     void create_vehicle_list(Wt::WContainerWidget* parent);
-    std::string layer_control_js() const;
-    std::string tile_layers_js() const;
-    std::string enc_js() const;
+    std::string tile_layers_json() const;
     void add_enc_cell(const enc::Cell& cell);
     void handle_enc_upload();
 
     void update_map();
+    void apply(const MapStore::Change& change);
     void add_vehicle_ui(const std::string& name, Vehicle& vehicle);
     void show_column(int column);
     void update_vehicle_ui(const std::string& name, Vehicle& vehicle, bool stale,
@@ -175,8 +146,10 @@ class LiaisonMap : public goby::zeromq::LiaisonContainerWithComms<LiaisonMap, Ma
 
   private:
     const protobuf::ProtobufMapConfig map_cfg_;
+    const std::shared_ptr<const MapStore> store_;
+    std::uint64_t store_seq_{0};
     const double update_freq_;
-    bool leaflet_configured_{false};
+    bool map_available_{false};
     bool focused_{false};
     bool paused_{false};
     bool fitted_{false};
@@ -186,6 +159,11 @@ class LiaisonMap : public goby::zeromq::LiaisonContainerWithComms<LiaisonMap, Ma
     std::chrono::steady_clock::time_point last_trail_age_;
     std::string followed_;
 
+    Wt::WContainerWidget* map_panel_{nullptr};
+    Wt::WContainerWidget* map_frame_{nullptr};
+    Wt::WContainerWidget* map_resize_handle_{nullptr};
+    Wt::WPushButton* expand_button_{nullptr};
+    Wt::WPushButton* fullscreen_button_{nullptr};
     Wt::WLeafletMap* map_{nullptr};
     std::string js_setup_;
     Wt::WTable* vehicle_table_{nullptr};
@@ -204,19 +182,6 @@ class LiaisonMap : public goby::zeromq::LiaisonContainerWithComms<LiaisonMap, Ma
 
     Wt::WTimer map_timer_;
     Wt::JSignal<> user_drag_;
-};
-
-class MapCommsThread : public goby::zeromq::LiaisonCommsThread<LiaisonMap>
-{
-  public:
-    MapCommsThread(LiaisonMap* map, const protobuf::LiaisonConfig& config, int index);
-
-  private:
-    void subscribe(const protobuf::ProtobufMapConfig::Source& source);
-
-  private:
-    LiaisonMap* map_;
-    std::vector<std::shared_ptr<goby::middleware::SerializationSubscriptionRegex>> subscriptions_;
 };
 
 } // namespace zeromq
