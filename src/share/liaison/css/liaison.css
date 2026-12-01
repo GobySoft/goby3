@@ -186,6 +186,17 @@ li.odd
     padding:2px;
 }
 
+/* Wt 4.13 sizes a stack's children to the stack, which has no height once fixed in place */
+.Wt-stack.fixed-left
+{
+    overflow: auto !important;
+    max-height: 60vh !important;
+}
+.Wt-stack.fixed-left > div
+{
+    height: auto !important;
+}
+
 .Wt-progressbar .Wt-pgb-bar {
     background: #1C9FCB
 }
