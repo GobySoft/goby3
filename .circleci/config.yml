@@ -294,20 +294,29 @@ filter-template-non-master: &filter-template-non-master
         
 ## Begin actual config
 version: 2.1
+
+parameters:
+  # set by the nightly schedule trigger (Project Settings > Triggers)
+  run-nightly:
+    type: boolean
+    default: false
+
 workflows:
   commit:
+    unless: << pipeline.parameters.run-nightly >>
     jobs:
-
+      - cancel-superseded:
+          context: circleci-api
+          filters:
+            branches:
+              only:
+                - "3.0"
 
       - amd64-tsan-build:
           <<: *filter-template-non-master
-      - amd64-bookworm-build:        
-          <<: *filter-template-non-master
-      - amd64-trixie-build:
-          <<: *filter-template-non-master
+      # The oldest and newest toolchains. The package builds on 3.0 build and test every
+      # distribution.
       - amd64-jammy-build:
-          <<: *filter-template-non-master
-      - amd64-noble-build:
           <<: *filter-template-non-master
       - amd64-resolute-build:
           <<: *filter-template-non-master
@@ -431,17 +440,28 @@ workflows:
             - amd64-resolute-deb-build
             - arm64-resolute-deb-build
             - armhf-resolute-deb-build
-            
-      - amd64-scan-build:
-          <<: *filter-template-master-only
-      - amd64-asan-build:
-          <<: *filter-template-ci-test
-
 
 #      - amd64-ubsan-build:
 #          <<: *filter-template-master-only          
           
+  nightly:
+    when: << pipeline.parameters.run-nightly >>
+    jobs:
+      - amd64-scan-build
+      - amd64-asan-build
+
 jobs:
+
+  cancel-superseded:
+    docker: *docker-base-resolute
+    resource_class: small
+    environment:
+      PIPELINE_NUMBER: << pipeline.number >>
+    steps:
+      - checkout
+      - run:
+          name: Cancel the older workflows this one supersedes
+          command: .circleci/cancel-superseded.py
 
   get-orig-source:
     <<: *job-template-deb-amd64
@@ -477,23 +497,6 @@ jobs:
             - '*.tar.xz'
             - 'changelog'
 
-  amd64-bookworm-build:
-    <<: *job-template-amd64
-    docker: *docker-base-bookworm
-    environment:
-      <<: *environment-template-common
-      <<: *environment-template-ccache
-      <<: *environment-template-bookworm
-
-  amd64-trixie-build:
-    <<: *job-template-amd64
-    docker: *docker-base-trixie
-    environment:
-      <<: *environment-template-common
-      <<: *environment-template-ccache
-      <<: *environment-template-trixie
-
-
   amd64-jammy-build:
     <<: *job-template-amd64
     docker: *docker-base-jammy
@@ -501,14 +504,6 @@ jobs:
       <<: *environment-template-common
       <<: *environment-template-ccache
       <<: *environment-template-jammy
-
-  amd64-noble-build:
-    <<: *job-template-amd64
-    docker: *docker-base-noble
-    environment:
-      <<: *environment-template-common
-      <<: *environment-template-ccache
-      <<: *environment-template-noble
 
   amd64-resolute-build:
     <<: *job-template-amd64
