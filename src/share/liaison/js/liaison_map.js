@@ -7,7 +7,8 @@
     var gobyMap = (window.gobyMap = {});
 
     // opts.tiles: layer specs (see LiaisonMap::tile_layers_json); opts.datum: app.geodesy's origin
-    // as [lat, lon], or null; opts.onDrag: called when the viewer drags the map
+    // as [lat, lon], or null; opts.onDrag: called when the viewer drags the map; opts.menus: the
+    // map's and the vehicles' right-click actions; opts.onAction(i, lat, lon, name): one chosen
     gobyMap.setup = function (m, opts) {
         if (m.gobyReady)
             return;
@@ -19,6 +20,7 @@
         installEllipses(m);
         installFeatures(m);
         installReadout(m, opts.datum);
+        installMenus(m, opts.menus, opts.onAction);
         installEnc(m);
         // panning programmatically also moves the map, so only a drag means the viewer took over
         m.on('dragstart', opts.onDrag);
@@ -329,6 +331,53 @@
             div.style.display = '';
         });
         m.on('mouseout', function () { div.style.display = 'none'; });
+    }
+
+    // Right-click menus of configured actions: the map's (at the point clicked) and a vehicle's
+    // (the marker names it). Where there is no menu the browser keeps its own.
+    function installMenus(m, menus, onAction) {
+        if (!menus || (!menus.map.length && !menus.entity.length))
+            return;
+        var container = m.getContainer(), menu = null;
+        var close = function () {
+            if (menu) {
+                L.DomUtil.remove(menu);
+                menu = null;
+            }
+        };
+        container.addEventListener('contextmenu', function (e) {
+            var vehicle = e.target.closest && e.target.closest('.map-vehicle');
+            var name = vehicle ? vehicle.getAttribute('data-goby-name') || '' : '';
+            var items = name ? menus.entity : menus.map;
+            if (!items.length)
+                return;
+            e.preventDefault();
+            e.stopPropagation();
+            close();
+            var ll = m.mouseEventToLatLng(e), at = m.mouseEventToContainerPoint(e);
+            menu = L.DomUtil.create('div', 'map-menu', container);
+            menu.style.left = at.x + 'px';
+            menu.style.top = at.y + 'px';
+            var title = L.DomUtil.create('div', 'map-menu-title', menu);
+            title.textContent = name || (ll.lat.toFixed(5) + ', ' + ll.lng.toFixed(5));
+            items.forEach(function (item) {
+                var button = L.DomUtil.create('button', 'map-menu-item', menu);
+                button.type = 'button';
+                button.textContent = item.label;
+                button.addEventListener('click', function () {
+                    close();
+                    onAction(item.i, ll.lat, ll.lng, name);
+                });
+            });
+            L.DomEvent.disableClickPropagation(menu);
+            L.DomEvent.disableScrollPropagation(menu);
+            menu.addEventListener('contextmenu', function (ev) { ev.preventDefault(); ev.stopPropagation(); });
+        });
+        m.on('click movestart zoomstart', close);
+        document.addEventListener('keydown', function (e) {
+            if (e.key === 'Escape')
+                close();
+        });
     }
 
     // A simplified chart: depth areas shaded by their shallow limit, land, contours, soundings

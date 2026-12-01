@@ -115,6 +115,7 @@ class Liaison : public goby::zeromq::MultiThreadApplication<protobuf::LiaisonCon
   private:
     Wt::WServer wt_server_;
     std::shared_ptr<MapStore> map_store_;
+    std::shared_ptr<MapOutbox> map_outbox_;
     std::unique_ptr<MapSubscriber> map_subscriber_;
     std::unique_ptr<CommanderExternalData> commander_external_data_;
     std::atomic<bool> terminating_{false};
@@ -204,7 +205,8 @@ goby::apps::zeromq::Liaison::Liaison()
     if (cfg().add_map_tab())
     {
         map_store_ = std::make_shared<MapStore>(cfg().pb_map_config());
-        map_subscriber_ = std::make_unique<MapSubscriber>(cfg(), map_store_);
+        map_outbox_ = std::make_shared<MapOutbox>();
+        map_subscriber_ = std::make_unique<MapSubscriber>(cfg(), map_store_, map_outbox_);
     }
 
     try
@@ -253,8 +255,9 @@ goby::apps::zeromq::Liaison::Liaison()
 
         wt_server_.addEntryPoint(
             Wt::EntryPointType::Application,
-            [this](const Wt::WEnvironment& env) -> std::unique_ptr<Wt::WApplication>
-            { return std::make_unique<LiaisonWtThread>(env, this->cfg(), map_store_); });
+            [this](const Wt::WEnvironment& env) -> std::unique_ptr<Wt::WApplication> {
+                return std::make_unique<LiaisonWtThread>(env, this->cfg(), map_store_, map_outbox_);
+            });
 
         if (!wt_server_.start())
         {

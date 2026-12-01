@@ -26,6 +26,7 @@
 - `goby_liaison` keeps the Map tab's positions from when it starts, so a page opened later shows earlier tracks and every browser shows the same; `history_seconds` sets how long track points are kept. The map's script is now `js/liaison_map.js` in the docroot ([#492](https://github.com/GobySoft/goby3/pull/492)).
 - The Map tab takes positions and list columns from any message through a `MAPPED` source's field paths, in lat/lon or local x/y. Each source has its own layer (e.g. Contacts), symbols follow the vehicle type, `style` rules set colour, symbol or hide vehicles, and uncertainty ellipses are drawn ([#495](https://github.com/GobySoft/goby3/pull/495)).
 - Added `goby.middleware.protobuf.map.Feature` on `goby::middleware::map::feature`: points, paths, circles, ellipses, rays and images, in lat/lon, x/y on the datum or relative to a vehicle, replaced by id and erased or expired. The Map tab draws them, and the `feature` and `grid` options draw configured ones and a local x/y grid; the cursor's x/y is shown with `app.geodesy` ([#496](https://github.com/GobySoft/goby3/pull/496)).
+- The Map tab's `action`s add buttons and right-click menu entries (on the map or a vehicle) that publish configured messages, with the point or vehicle clicked filled in as `$(LAT)`, `$(LON)`, `$(XPOS)`, `$(YPOS)` and `$(NAME)`; `confirm` asks first ([#482](https://github.com/GobySoft/goby3/issues/482)).
 
 ### Documentation
 
