@@ -278,3 +278,8 @@ span.map-vehicle-label
     font-size: 11px;
     text-shadow: 0 0 2px #fff, 0 0 2px #fff, 0 0 2px #fff;
 }
+button.map-ruler.map-ruler-on { background-color: #222; color: #fff; }
+.liaison-map.map-ruler-active, .map-ruler-active .leaflet-interactive { cursor: crosshair; }
+span.map-ruler-text:empty { display: none; }
+span.map-ruler-text { display: block; min-height: 1.3em; margin: 2px 0; font-variant-numeric: tabular-nums; }
+.leaflet-tooltip.map-ruler-label { font-weight: bold; }

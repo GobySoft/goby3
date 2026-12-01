@@ -448,6 +448,8 @@ void goby::apps::zeromq::LiaisonMap::create_map()
     problems_text_ = map_panel_->addNew<Wt::WText>("", Wt::TextFormat::Plain);
     problems_text_->setStyleClass("map-problems");
     problems_text_->setHidden(true);
+    ruler_text_ = map_panel_->addNew<Wt::WText>("", Wt::TextFormat::Plain);
+    ruler_text_->setStyleClass("map-ruler-text");
 
     // the browser sets the frame's height; the map fills it
     map_frame_ = map_panel_->addNew<Wt::WContainerWidget>();
@@ -474,6 +476,10 @@ void goby::apps::zeromq::LiaisonMap::create_map()
                 ",onDrag:function(){" + user_drag_.createCall({}) + "},menus:" + menus_json() +
                 ",onAction:function(i,lat,lon,name){" +
                 menu_action_.createCall({"i", "lat", "lon", "name"}) + "}});";
+
+    Wt::WApplication::instance()->doJavaScript(
+        "gobyMap.ruler({button:" + ruler_button_->jsRef() + ",text:" + ruler_text_->jsRef() +
+        ",map:function(){var m=" + map_->mapJsRef() + ";if(m){" + js_setup_ + "}return m;}});");
 
     for (const auto& cell : enc::stored_cells(enc_dir_)) add_enc_cell(cell);
 }
@@ -591,6 +597,11 @@ void goby::apps::zeromq::LiaisonMap::create_controls(Wt::WContainerWidget* paren
     expand_button_->setToolTip("Fit the map to the window");
     fullscreen_button_ = controls->addNew<Wt::WPushButton>("Full screen");
     fullscreen_button_->addStyleClass("map-fullscreen");
+
+    // handled in the browser (see create_map)
+    ruler_button_ = controls->addNew<Wt::WPushButton>("Ruler");
+    ruler_button_->addStyleClass("map-ruler");
+    ruler_button_->setToolTip("Measure range and bearing between two points, vehicles or features");
 
     auto* trail = controls->addNew<Wt::WContainerWidget>();
     trail->setStyleClass("map-trail-group");
