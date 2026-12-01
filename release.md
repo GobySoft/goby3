@@ -28,7 +28,7 @@
 - Added `goby.middleware.protobuf.map.Feature` on `goby::middleware::map::feature`: points, paths, circles, ellipses, rays and images, in lat/lon, x/y on the datum or relative to a vehicle, replaced by id and erased or expired. The Map tab draws them, and the `feature` and `grid` options draw configured ones and a local x/y grid; the cursor's x/y is shown with `app.geodesy` ([#496](https://github.com/GobySoft/goby3/pull/496)).
 - The Map tab's `action`s add buttons and right-click menu entries (on the map or a vehicle) that publish configured messages, with the point or vehicle clicked filled in as `$(LAT)`, `$(LON)`, `$(XPOS)`, `$(YPOS)` and `$(NAME)`; `confirm` asks first ([#498](https://github.com/GobySoft/goby3/pull/498)).
 - A Map action whose `value` uses `$(POINTS)` sends a route built by right-clicking the map (Add to route, Undo point, Clear route), each point written with the publish's `point` template and joined by `point_separator` ([#502](https://github.com/GobySoft/goby3/pull/502)).
-- The Map tab's Ruler measures range and true bearing (and x/y with `app.geodesy`) between points, vehicles it follows, and the nearest edge of a feature such as an op box ([#482](https://github.com/GobySoft/goby3/issues/482)).
+- The Map tab's Ruler measures range and true bearing (and x/y with `app.geodesy`) between points, vehicles it follows, and the nearest edge of a feature such as an op box ([#506](https://github.com/GobySoft/goby3/pull/506)).
 
 ### Documentation
 
