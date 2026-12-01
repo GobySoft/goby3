@@ -161,6 +161,23 @@ part { ray { origin { relative_to: "auv0" } bearing: 45 length: 2000 head_size: 
 
 `grid` draws a local x/y grid on the datum. With `app.geodesy` the cursor's position is shown in the map's corner in x and y as well as latitude and longitude.
 
+`action` adds buttons above the map, and entries to the menus from right-clicking the map or a vehicle, each publishing one or more messages on the *interprocess* layer in one click (or after a question, with `confirm`). Each message is written in TextFormat with values filled in: `$(TIME)` and `$(PLATFORM)` anywhere, `$(LAT)`, `$(LON)`, `$(XPOS)` and `$(YPOS)` of the point clicked in a map menu entry, and `$(NAME)` and the position of the vehicle clicked in a vehicle menu entry. For example:
+
+```
+pb_map_config {
+  action {
+    label: "Return here" where: MAP_MENU
+    publish {
+      group: "helm::return"
+      type: "goby.middleware.protobuf.LatLonPoint"
+      value: "lat: $(LAT) lon: $(LON)"
+    }
+  }
+}
+```
+
+Each action is checked when `goby_liaison` starts, by making its messages from example values; one that cannot (an unloaded type, a field the type does not have, a value its place does not provide) is reported above the map and left out.
+
 Each source's `layer` is an entry in the layer control that shows and hides its vehicles, their tracks and ellipses. Symbols follow the type: an arrow for vehicles (a dot without a heading), a hull for ships, a ring for buoys and moorings, and a diamond for targets. `style` rules change the colour or symbol of the vehicles they match, or hide them. Problems with a source, such as a type that is not loaded or a path the message does not have, are shown above the map.
 
 The list below the map shows each vehicle's heading, speed, depth, latitude and longitude, and the age of its last position, plus its pitch, roll, altitude and local x and y once any vehicle reports them. Click a row to centre on that vehicle, or choose it under Follow to keep it centred (dragging the map stops following). Vehicles that have not reported for `stale_timeout_seconds` are faded and show their age beside their name; Show age does this for every vehicle. The Trail slider sets how far back each track is drawn, from Off through 30 s to 2 h, or All; points age out of the trail even when a vehicle stops reporting. Show depth adds a gauge beside each vehicle below the surface: the surface at the top, 5000 m at the bottom on a log scale, with ticks at 10, 100 and 1000 m.
@@ -181,6 +198,7 @@ Add ENC uploads an S-57 electronic navigational chart: a cell's `.000` file, or 
 		+ only_if: `path` and `regex` (matching the whole text of the field); messages failing one are ignored. `pass_if_absent` lets through messages without the field.
 		+ layer: Layer control entry for this source's vehicles. Defaults to Vehicles.
 		+ default_type: Type when the message does not give one.
+	- action: Buttons (`where: BUTTON`) and right-click menu entries (MAP_MENU, ENTITY_MENU) with a `label`, publishing each `publish` (`group`, `type`, and `value` in TextFormat) in order; `confirm` asks first.
 	- feature: Features to draw from the start, as if published (`goby.middleware.protobuf.map.Feature`).
 	- feature_group_regex: Groups carrying `Feature`. Defaults to `goby::middleware::map::feature`.
 	- grid: `spacing` and `extent` in metres (default 100 and 1000), `layer` (Grid) and `style`. Needs `app.geodesy`.

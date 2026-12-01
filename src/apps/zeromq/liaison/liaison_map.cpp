@@ -25,6 +25,7 @@
 #include <cmath>     // for isnan, lround, cos, sqrt
 #include <cstdio>    // for snprintf
 #include <cstdlib>   // for abs
+#include <ctime>     // for strftime
 #include <iomanip>   // for setprecision
 #include <iterator>  // for distance
 #include <regex>     // for regex_search
@@ -44,6 +45,7 @@
 #include <Wt/WFileUpload.h>      // for WFileUpload
 #include <Wt/WLength.h>          // for WLength
 #include <Wt/WMemoryResource.h>  // for WMemoryResource
+#include <Wt/WMessageBox.h>      // for WMessageBox
 #include <Wt/WPushButton.h>      // for WPushButton
 #include <Wt/WSlider.h>          // for WSlider
 #include <Wt/WString.h>          // for WString
@@ -340,7 +342,8 @@ std::string trail_label(int seconds)
 } // namespace
 
 goby::apps::zeromq::LiaisonMap::LiaisonMap(const protobuf::LiaisonConfig& cfg,
-                                           std::shared_ptr<const MapStore> store)
+                                           std::shared_ptr<const MapStore> store,
+                                           std::shared_ptr<MapOutbox> outbox)
     : map_cfg_(cfg.pb_map_config()),
       store_(std::move(store)),
       update_freq_(cfg.update_freq()),
@@ -349,7 +352,9 @@ goby::apps::zeromq::LiaisonMap::LiaisonMap(const protobuf::LiaisonConfig& cfg,
       trail_step_(nearest_trail_step(map_cfg_.trail_seconds())),
       extra_columns_(map_column_headers(map_cfg_)),
       enc_dir_(enc::directory(map_cfg_)),
-      user_drag_(this, "userDrag")
+      user_drag_(this, "userDrag"),
+      menu_action_(this, "menuAction"),
+      outbox_(std::move(outbox))
 {
     set_name("Map");
 
@@ -381,6 +386,7 @@ goby::apps::zeromq::LiaisonMap::LiaisonMap(const protobuf::LiaisonConfig& cfg,
     map_timer_.timeout().connect([this]() { update_map(); });
 
     user_drag_.connect([this]() { set_following(""); });
+    menu_action_.connect(this, &LiaisonMap::handle_menu_action);
 
     if (cfg.app().has_geodesy())
         datum_.emplace(cfg.app().geodesy().lat_origin(), cfg.app().geodesy().lon_origin());
@@ -438,6 +444,7 @@ void goby::apps::zeromq::LiaisonMap::create_map()
     map_panel_->setStyleClass("map-panel");
 
     create_controls(map_panel_);
+    create_action_buttons(map_panel_);
     problems_text_ = map_panel_->addNew<Wt::WText>("", Wt::TextFormat::Plain);
     problems_text_->setStyleClass("map-problems");
     problems_text_->setHidden(true);
@@ -464,7 +471,9 @@ void goby::apps::zeromq::LiaisonMap::create_map()
     if (datum_)
         datum = "[" + js_number(datum_->first) + "," + js_number(datum_->second) + "]";
     js_setup_ = "gobyMap.setup(m,{tiles:" + tile_layers_json() + ",datum:" + datum +
-                ",onDrag:function(){" + user_drag_.createCall({}) + "}});";
+                ",onDrag:function(){" + user_drag_.createCall({}) + "},menus:" + menus_json() +
+                ",onAction:function(i,lat,lon,name){" +
+                menu_action_.createCall({"i", "lat", "lon", "name"}) + "}});";
 
     for (const auto& cell : enc::stored_cells(enc_dir_)) add_enc_cell(cell);
 }
@@ -624,6 +633,130 @@ void goby::apps::zeromq::LiaisonMap::create_controls(Wt::WContainerWidget* paren
     }
 }
 
+void goby::apps::zeromq::LiaisonMap::create_action_buttons(Wt::WContainerWidget* parent)
+{
+    using Action = protobuf::ProtobufMapConfig::Action;
+    const auto disabled = outbox_->disabled();
+    Wt::WContainerWidget* buttons = nullptr;
+    for (int i = 0, n = map_cfg_.action_size(); i < n; ++i)
+    {
+        const auto& action = map_cfg_.action(i);
+        if (action.where() != Action::BUTTON || disabled.count(i))
+            continue;
+        if (!buttons)
+        {
+            buttons = parent->addNew<Wt::WContainerWidget>();
+            buttons->setStyleClass("map-actions");
+        }
+        auto* button = buttons->addNew<Wt::WPushButton>(Wt::WString::fromUTF8(action.label()));
+        button->addStyleClass("map-action");
+        button->clicked().connect([this, i]() { request_action(i, {}); });
+    }
+    if (buttons || map_cfg_.action_size() > 0)
+    {
+        action_status_ = (buttons ? buttons : parent)->addNew<Wt::WText>();
+        action_status_->setStyleClass("map-action-status");
+    }
+}
+
+std::string goby::apps::zeromq::LiaisonMap::menus_json() const
+{
+    using Action = protobuf::ProtobufMapConfig::Action;
+    const auto disabled = outbox_->disabled();
+    Wt::Json::Array map_menu, entity_menu;
+    for (int i = 0, n = map_cfg_.action_size(); i < n; ++i)
+    {
+        const auto& action = map_cfg_.action(i);
+        if (action.where() == Action::BUTTON || disabled.count(i))
+            continue;
+        Wt::Json::Object item;
+        item["i"] = Wt::Json::Value(i);
+        item["label"] = Wt::Json::Value(Wt::WString::fromUTF8(action.label()));
+        (action.where() == Action::MAP_MENU ? map_menu : entity_menu)
+            .push_back(Wt::Json::Value(std::move(item)));
+    }
+    Wt::Json::Object menus;
+    menus["map"] = Wt::Json::Value(std::move(map_menu));
+    menus["entity"] = Wt::Json::Value(std::move(entity_menu));
+    return Wt::Json::serialize(menus, 0);
+}
+
+void goby::apps::zeromq::LiaisonMap::handle_menu_action(int action, double lat, double lon,
+                                                        const std::string& name)
+{
+    using Action = protobuf::ProtobufMapConfig::Action;
+    // values from the browser are checked against what this action and session allow
+    if (action < 0 || action >= map_cfg_.action_size() || outbox_->disabled().count(action))
+        return;
+    char buffer[32];
+    auto degrees = [&buffer](double v)
+    {
+        std::snprintf(buffer, sizeof(buffer), "%.8f", v);
+        return std::string(buffer);
+    };
+
+    ActionValues values;
+    switch (map_cfg_.action(action).where())
+    {
+        case Action::BUTTON: return;
+        case Action::MAP_MENU:
+            if (!std::isfinite(lat) || !std::isfinite(lon) || std::abs(lat) > 90)
+                return;
+            values["LAT"] = degrees(lat);
+            values["LON"] = degrees(lon);
+            break;
+        case Action::ENTITY_MENU:
+        {
+            auto vehicle = vehicles_.find(name);
+            if (vehicle == vehicles_.end() || vehicle->second.hidden)
+                return;
+            values["NAME"] = name;
+            values["LAT"] = degrees(vehicle->second.fix.lat);
+            values["LON"] = degrees(vehicle->second.fix.lon);
+            break;
+        }
+    }
+    request_action(action, values);
+}
+
+void goby::apps::zeromq::LiaisonMap::request_action(int action, ActionValues values)
+{
+    const auto& cfg = map_cfg_.action(action);
+    if (!cfg.confirm())
+    {
+        send_action(action, std::move(values));
+        return;
+    }
+
+    auto* box = addChild(std::make_unique<Wt::WMessageBox>(
+        Wt::WString::fromUTF8(cfg.label()),
+        Wt::WString::fromUTF8("Publish " + cfg.label() +
+                              (values.count("NAME") ? " for " + values.at("NAME") : "") + "?"),
+        Wt::Icon::Question, Wt::StandardButton::Yes | Wt::StandardButton::No));
+    box->addStyleClass("map-action-confirm");
+    box->buttonClicked().connect(
+        [this, box, action, values](Wt::StandardButton button)
+        {
+            if (button == Wt::StandardButton::Yes)
+                send_action(action, values);
+            removeChild(box);
+        });
+    box->show();
+}
+
+void goby::apps::zeromq::LiaisonMap::send_action(int action, ActionValues values)
+{
+    outbox_->post({action, std::move(values)});
+    if (action_status_)
+    {
+        char time[16];
+        const auto now = std::time(nullptr);
+        std::strftime(time, sizeof(time), "%H:%M:%S", std::localtime(&now));
+        action_status_->setText(
+            Wt::WString::fromUTF8("Sent " + map_cfg_.action(action).label() + " at " + time));
+    }
+}
+
 void goby::apps::zeromq::LiaisonMap::create_vehicle_list(Wt::WContainerWidget* parent)
 {
     vehicle_table_ = parent->addNew<Wt::WTable>();
@@ -777,6 +910,8 @@ void goby::apps::zeromq::LiaisonMap::add_vehicle_ui(const std::string& name, Veh
     auto widget = std::make_unique<Wt::WContainerWidget>();
     vehicle.layer_class = layer_class(vehicle.fix.layer);
     widget->setStyleClass("map-vehicle " + vehicle.layer_class);
+    // names the vehicle for its right-click menu
+    widget->setAttributeValue("data-goby-name", Wt::WString::fromUTF8(name));
     vehicle.marker_widget = widget.get();
     vehicle.arrow =
         widget->addNew<Wt::WText>(symbol_svg(vehicle.symbol, vehicle.fix.heading, vehicle.colour),
