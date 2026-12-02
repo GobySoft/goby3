@@ -150,7 +150,20 @@ int main(int argc, char* argv[])
         }
     }
 
-    int return_value = goby::run<goby::apps::zeromq::Liaison>(argc, argv);
+    goby::middleware::ProtobufConfigurator<goby::apps::zeromq::protobuf::LiaisonConfig>
+        configurator(argc, argv);
+
+    // before goby::run starts any thread: a library registers its descriptors as it is loaded,
+    // which races descriptor lookups on threads that are already running
+    for (const auto& lib : configurator.cfg().load_shared_library())
+    {
+        glog.is(VERBOSE) && glog << "Loading shared library: " << lib << std::endl;
+        if (!dccl::DynamicProtobufManager::load_from_shared_lib(lib))
+            glog.is(DIE) && glog << "Failed to load shared library: " << lib
+                                 << " (dlerror: " << dlerror() << ")" << std::endl;
+    }
+
+    int return_value = goby::run<goby::apps::zeromq::Liaison>(configurator);
     //    dccl::DynamicProtobufManager::protobuf_shutdown();
 
     for (auto& plugin_handle : goby::apps::zeromq::LiaisonWtThread::plugin_handles_)
@@ -162,23 +175,6 @@ int main(int argc, char* argv[])
 goby::apps::zeromq::Liaison::Liaison()
 //    : MultiThreadApplication<protobuf::LiaisonConfig>(10*boost::units::si::hertz)
 {
-    // load all shared libraries
-    for (int i = 0, n = cfg().load_shared_library_size(); i < n; ++i)
-    {
-        glog.is(VERBOSE) && glog << "Loading shared library: " << cfg().load_shared_library(i)
-                                 << std::endl;
-
-        void* handle =
-            dccl::DynamicProtobufManager::load_from_shared_lib(cfg().load_shared_library(i));
-
-        if (!handle)
-        {
-            glog.is(DIE) &&
-                glog << "Failed to load shared library: " << cfg().load_shared_library(i)
-                     << " (dlerror: " << dlerror() << ")" << std::endl;
-        }
-    }
-
     // load all .proto files
     dccl::DynamicProtobufManager::enable_compilation();
     for (int i = 0, n = cfg().load_proto_file_size(); i < n; ++i)
