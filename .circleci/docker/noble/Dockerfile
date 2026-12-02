@@ -41,5 +41,5 @@ RUN apt-get update && \
         echo "Unsupported TARGET_ARCH: ${TARGET_ARCH}. Expected one of: amd64, arm64, armhf." >&2; \
         exit 1 ;; \
     esac && \
-    apt-get -y install ccache libdccl5-dev:${TARGET_ARCH} libdccl5:${TARGET_ARCH} dccl5-compiler && \
+    apt-get -y install ccache libdccl5-dev:${TARGET_ARCH} dccl5-compiler && \
     rm -rf /var/lib/apt/lists/*

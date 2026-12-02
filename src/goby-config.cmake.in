@@ -1,3 +1,6 @@
+# the libraries' SONAME version (MAJOR.MINOR)
+set(GOBY_SOVERSION @GOBY_SOVERSION@)
+
 if(EXISTS ${CMAKE_CURRENT_LIST_DIR}/goby_core-config.cmake)
   include(${CMAKE_CURRENT_LIST_DIR}/goby_core-config.cmake)
   set(GOBY_FOUND 1)

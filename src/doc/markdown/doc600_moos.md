@@ -162,8 +162,10 @@ bash shell, one can load iFrontSeat with the Bluefin driver with
 this invocation: 
 
 ```
-IFRONTSEAT_DRIVER_LIBRARY=libgoby_frontseat_bluefin.so.30 iFrontSeat
+IFRONTSEAT_DRIVER_LIBRARY=libgoby_frontseat_bluefin.so.3.8 iFrontSeat
 ```
+
+The suffix is the libraries' SONAME version (Goby's `MAJOR.MINOR`), so it changes with each minor release. The `iFrontSeat_<driver>` wrapper scripts installed with each driver set it for you.
 
 The library specified must be a complete path or on the ld library search path (e.g. set using `LD_LIBRARY_PATH`). Alternatively, you could export `IFRONTSEAT_DRIVER_LIBRARY` from one of the shell configuration files (e.g. ~/.bashrc), and then simply run iFrontSeat on the command line.
 

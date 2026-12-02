@@ -14,6 +14,24 @@ The goby3-examples repository (https://github.com/GobySoft/goby3-examples) is th
 
 See the [Download and Install Goby](https://goby.software/3.0/index.html#autotoc_md110) page.
 
+## versioning and ABI
+
+Goby versions are `MAJOR.MINOR.PATCH`, and the shared libraries' SONAME is `MAJOR.MINOR` (e.g. `libgoby.so.3.8`, packaged as `libgoby3.8`):
+
+- **Patch** releases (3.8.0 → 3.8.1) are ABI backward-compatible: programs built against an earlier release of the same series keep working without a rebuild. New functions may be added.
+- **Minor** releases (3.8 → 3.9) may break the ABI, so they get a new SONAME and dependents must be rebuilt.
+
+Note that adding a field to a Protobuf message that Goby compiles changes the layout of its generated C++ class, which is an ABI break.
+
+The `amd64-resolute-abi-check` CircleCI job enforces this on every branch and tag by comparing the build against the latest release of the series set in `CMakeLists.txt`. To run it locally:
+
+```
+sudo apt install abigail-tools
+./scripts/abi_check.sh
+```
+
+If it reports an incompatible change, either avoid the change or start the next minor series by setting `GOBY_VERSION_MINOR` (and `GOBY_VERSION_PATCH` to 0) in `CMakeLists.txt` ahead of its release. Use `--base TAG` to compare against a particular release. Reviewed false positives go in `scripts/abi.supp`.
+
 ## goby licensing
 
 please read the COPYING file found in this directory
