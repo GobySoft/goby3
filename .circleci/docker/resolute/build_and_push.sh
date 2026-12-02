@@ -7,7 +7,7 @@ for arch in amd64 arm64 armhf; do
     if [[ "$arch" = "amd64" ]]; then
         archname="base"
     fi
-    tag="gobysoft/goby3-ubuntu-build-$archname:26.04.1"
+    tag="gobysoft/goby3-ubuntu-build-$archname:26.04.2"
     docker build --no-cache --build-arg TARGET_ARCH=$arch -t $tag .
     docker push $tag
 done
