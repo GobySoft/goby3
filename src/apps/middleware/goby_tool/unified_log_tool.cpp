@@ -26,7 +26,9 @@
 #include <boost/process/v1.hpp>
 #endif
 #include <csignal>
+#include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <map>
@@ -35,6 +37,7 @@
 #include <tuple>
 
 #include <sys/wait.h>
+#include <unistd.h>
 
 #include <boost/date_time/posix_time/posix_time.hpp>
 
@@ -110,6 +113,24 @@ goby::apps::middleware::UnifiedLogTool::UnifiedLogTool()
     quit(exit_code);
 }
 
+namespace
+{
+std::string find_on_path(const std::string& name)
+{
+    const char* path = std::getenv("PATH");
+    std::stringstream dirs(path ? path : "");
+    std::string dir;
+    while (std::getline(dirs, dir, ':'))
+    {
+        auto candidate = std::filesystem::path(dir.empty() ? "." : dir) / name;
+        std::error_code ec;
+        if (std::filesystem::is_regular_file(candidate, ec) && access(candidate.c_str(), X_OK) == 0)
+            return candidate.string();
+    }
+    return {};
+}
+} // namespace
+
 goby::apps::middleware::LogConvertTool::LogConvertTool()
     : goby::middleware::ToolSharedLibraryLoader(app_cfg().load_shared_library())
 {
@@ -125,8 +146,9 @@ goby::apps::middleware::LogConvertTool::LogConvertTool()
     std::list<Job> jobs;
     std::vector<std::string> failed;
 
-    // resolved here, as Boost.Process 1.74 skips the first PATH directory when given a command string
-    const auto log_tool = bp::search_path("goby_log_tool");
+    // resolved here, as Boost.Process 1.74 skips the first PATH directory when given a command
+    // string, and its search_path() needs Boost.Filesystem
+    const std::string log_tool = find_on_path("goby_log_tool");
     if (log_tool.empty())
         glog.is_die() && glog << "Could not find goby_log_tool on the PATH" << std::endl;
 
@@ -140,8 +162,11 @@ goby::apps::middleware::LogConvertTool::LogConvertTool()
         google::protobuf::TextFormat::PrintToString(child_cfg, &in_str);
         std::string name = input_file;
         jobs.push_back(
-            {input_file, bp::child(log_tool, "--app_name=" + name, "--binary=goby log convert",
-                                   "-c", "-", bp::std_in < in)});
+            {input_file,
+             bp::child(bp::exe = log_tool,
+                       bp::args = std::vector<std::string>{"--app_name=" + name,
+                                                           "--binary=goby log convert", "-c", "-"},
+                       bp::std_in < in)});
         in << in_str;
     };
 
