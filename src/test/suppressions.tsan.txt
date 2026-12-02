@@ -26,3 +26,10 @@ called_from_lib:libdccl_arithmetic.so*
 race:goby::zeromq::InterProcessPortalMainThread::send_control_msg*
 race:goby::zeromq::InterProcessPortalReadThread::send_control_msg*
 
+
+# libzenohc is Rust and not instrumented: TSan sees its memcpy/malloc/free through the interceptors
+# but none of the atomics that order them
+called_from_lib:libzenohc.so
+# zenoh-cpp builds each callback's closure object on the declaring thread, and Zenoh first reads it
+# on its own thread after an ordering made in Rust; no goby code runs between the two to annotate it
+race:zenoh::detail::closures::Closure*::into_context

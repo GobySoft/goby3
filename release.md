@@ -48,6 +48,7 @@
 - Fixed a race at start-up in `goby_moos_gateway` plugins: a translator connected to MOOS while its constructor was still adding triggers; it now connects on its first `loop()` ([#510](https://github.com/GobySoft/goby3/pull/510)).
 - Fixed `goby::moos::MOOSTranslator`s built on several threads at once (as in `goby_moos_gateway`) racing on the shared algorithm table ([#511](https://github.com/GobySoft/goby3/pull/511)).
 - `goby_liaison` loads `load_shared_library` before starting its threads, fixing an occasional crash at start-up ([#512](https://github.com/GobySoft/goby3/pull/512)).
+- Fixed the Zenoh portal being destroyed while a Zenoh thread could still be running one of its subscriber callbacks, with libzenohc versions whose undeclare does not wait for them.
 
 ## Version 3.7.0
 
