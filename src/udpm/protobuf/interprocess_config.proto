@@ -40,6 +40,15 @@ message InterProcessPortalConfig
         (goby.field).cfg = { action: ADVANCED }
     ];
 
+    optional uint32 receive_buffer_bytes = 7 [
+        default = 1048576,
+        (goby.field).description =
+            "Requested socket receive buffer (SO_RCVBUF) in bytes (0 = OS default). "
+            "It must hold every packet of a large message that arrives before the "
+            "portal can read them. Linux caps it at net.core.rmem_max.",
+        (goby.field).cfg = { action: ADVANCED }
+    ];
+
     optional string client_name = 20 [
         (goby.field).description =
             "Unique name for InterProcessPortal. Defaults to app.name",
