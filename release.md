@@ -45,6 +45,7 @@
 - Fixed the Liaison Commander intermittently dropping a field's edit (most often when moving between fields with Tab): Wt handles a request's change events before its other events, so an edit that reached Liaison with another event (such as a timer's) was applied to the field after its change handler had run.
 - Fixed the Liaison Commander's incoming messages (acks, expiries and `notify_subscribe` messages) being clipped to nothing in the bottom-left panel with Wt 4.13.
 - Fixed a Julia task that subscribed twice to an INTERTHREAD group receiving each message twice per callback, and one full INTERTHREAD subscription stalling every other group ([#485](https://github.com/GobySoft/goby3/issues/485)).
+- `goby_liaison` loads `load_shared_library` before starting its threads, fixing an occasional crash at start-up ([#512](https://github.com/GobySoft/goby3/pull/512)).
 
 ## Version 3.7.0
 
