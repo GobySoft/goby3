@@ -210,7 +210,15 @@ job-template-deb-amd64: &job-template-deb-amd64
           export DPKG_BUILDPACKAGE_BUILD_TYPE="-B"
           # default is to do source and binary build
           [[ "${DO_SOURCE_BUILD}" == "true" ]] && DPKG_BUILDPACKAGE_BUILD_TYPE=""        
-          if [ -z "${CIRCLE_TAG}" ]; then export CMAKE_C_COMPILER_LAUNCHER=ccache CMAKE_CXX_COMPILER_LAUNCHER=ccache; fi
+          if [ -z "${CIRCLE_TAG}" ]; then
+            export CMAKE_C_COMPILER_LAUNCHER=ccache CMAKE_CXX_COMPILER_LAUNCHER=ccache
+            # dpkg-buildflags maps the source path to one named after the package version, which
+            # changes with every commit and would make every compile a ccache miss. Ignoring it
+            # leaves an older version's path in the debug info, which only the -dbgsym packages
+            # carry, and continuous builds don't make those.
+            export CCACHE_IGNOREOPTIONS='-fdebug-prefix-map=*'
+            export DEB_BUILD_OPTIONS="${DEB_BUILD_OPTIONS} noautodbgsym"
+          fi
           CONFIG_SITE=/etc/dpkg-cross/cross-config.${TARGET_ARCH} && dpkg-buildpackage -k19478082E2F8D3FE -a${TARGET_ARCH} ${DPKG_BUILDPACKAGE_BUILD_TYPE}
     - unless:
         condition: << pipeline.git.tag >>
