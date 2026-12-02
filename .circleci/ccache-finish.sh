@@ -15,6 +15,8 @@ fi
 # The stamp changes, and so a new cache is saved, only when the build added objects worth
 # keeping: the few files that embed the git revision miss on every commit.
 stamp="${CCACHE_DIR}/ci-stamp"
+# a job that compiled nothing has no cache directory yet
+mkdir -p "${CCACHE_DIR}"
 if [ "${misses:-99}" -gt 5 ] || [ ! -f "${stamp}" ]; then
     echo "${CIRCLE_SHA1}" > "${stamp}"
 fi
