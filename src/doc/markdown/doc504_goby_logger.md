@@ -177,6 +177,8 @@ If you have a lot of logs and want to make use of multiple CPU cores:
 goby log convert -j16 /var/log/goby
 ```
 
+If any file fails to convert (for example, `goby_log_tool` runs out of memory), `goby log convert` names it, finishes the other files and exits non-zero.
+
 ### JSON
 
 To use a non-default output, simply use the `--format` parameter:

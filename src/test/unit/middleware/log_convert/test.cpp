@@ -513,6 +513,21 @@ void test_summary(const std::vector<Raw>& entries)
             CHECK(s["entries"] == 200);
 }
 
+// goby log convert exits non-zero when one of its goby_log_tool children fails, after
+// converting the other files of the batch
+void test_failed_conversion()
+{
+    fs::create_directories(dir / "batch");
+    fs::copy_file(dir / "full.goby", dir / "batch" / "one.goby");
+    fs::copy_file(dir / "full.goby", dir / "batch" / "two.goby");
+    // a directory in the way of two.goby's output, so its goby_log_tool cannot open it
+    fs::create_directories(dir / "two_subset.goby");
+
+    CHECK(run("goby log convert batch --format GOBY -j2") != 0);
+    CHECK(fs::is_regular_file(dir / "one_subset.goby"));
+    check_same(read_raw(dir / "one_subset.goby"), read_raw(dir / "full.goby"));
+}
+
 int main(int argc, char* argv[])
 {
     goby::glog.add_stream(goby::util::logger::WARN, &std::cerr);
@@ -533,6 +548,7 @@ int main(int argc, char* argv[])
     test_rule_errors();
     test_goby_output(entries);
     test_summary(entries);
+    test_failed_conversion();
 
     std::cout << slurp(dir / "summary.txt");
     fs::remove_all(dir);

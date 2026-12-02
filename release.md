@@ -59,6 +59,8 @@
 - Fixed a race at start-up in `goby_moos_gateway` plugins: a translator connected to MOOS while its constructor was still adding triggers; it now connects on its first `loop()` ([#510](https://github.com/GobySoft/goby3/pull/510)).
 - Fixed `goby::moos::MOOSTranslator`s built on several threads at once (as in `goby_moos_gateway`) racing on the shared algorithm table ([#511](https://github.com/GobySoft/goby3/pull/511)).
 - `goby_liaison` loads `load_shared_library` before starting its threads, fixing an occasional crash at start-up ([#512](https://github.com/GobySoft/goby3/pull/512)).
+- `goby log convert` exits non-zero and names the file when a conversion fails (for example, `goby_log_tool` is killed for running out of memory, which left a near-empty `.h5`); the other files of a `-j` batch are still converted.
+- Fixed `goby log convert` on Ubuntu 22.04 (Boost 1.74) skipping the first `PATH` directory when starting `goby_log_tool`, so it could run a different `goby_log_tool` than the one first on the `PATH`.
 - Fixed `goby log convert` (and `goby zeromq subscribe` and `goby test`) looping forever, allocating memory, on a PROTOBUF message whose bytes do not parse; it is now reported as a message that could not be parsed. An empty PROTOBUF message is now decoded as one message with no fields set, rather than skipped.
 
 ## Version 3.7.0
