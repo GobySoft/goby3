@@ -131,6 +131,7 @@ class LogTool : public goby::middleware::Application<protobuf::LogConvertToolCon
     std::map<int, std::unique_ptr<goby::middleware::log::LogPlugin>> plugins_;
 
     std::ifstream f_in_;
+    goby::middleware::log::LogContext log_context_;
     std::string output_file_path_;
 
     std::ofstream f_out_;
@@ -217,7 +218,7 @@ goby::apps::middleware::LogTool::LogTool()
     plugins_[goby::middleware::MarshallingScheme::JSON] =
         std::make_unique<goby::middleware::log::JSONPlugin>();
 
-    for (auto& p : plugins_) p.second->register_read_hooks(f_in_);
+    for (auto& p : plugins_) p.second->register_read_hooks(f_in_, log_context_);
 
     bool file_has_entries = false;
     while (true)
@@ -225,7 +226,7 @@ goby::apps::middleware::LogTool::LogTool()
         try
         {
             goby::middleware::log::LogEntry log_entry;
-            log_entry.parse(&f_in_);
+            log_entry.parse(&f_in_, log_context_);
             file_has_entries = true;
 
             if (!check_regexes(log_entry))
