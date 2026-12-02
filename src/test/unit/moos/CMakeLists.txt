@@ -8,3 +8,4 @@ if(NOT SANITIZE_UNDEFINED)
 endif()
   
 add_subdirectory(goby_app_config)
+add_subdirectory(translator_threads)
