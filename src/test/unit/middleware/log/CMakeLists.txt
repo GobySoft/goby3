@@ -5,3 +5,4 @@ target_link_libraries(goby_test_middleware_log goby)
 
 add_test(goby_test_middleware_log ${goby_BIN_DIR}/goby_test_middleware_log)
 
+set_tests_properties(goby_test_middleware_log PROPERTIES TIMEOUT 120)

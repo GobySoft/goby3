@@ -29,6 +29,7 @@
 #include <ostream>                         // for operat...
 #include <regex>
 #include <string>  // for operat...
+#include <unordered_map>
 #include <utility> // for pair
 #include <vector>  // for vector
 
@@ -41,6 +42,7 @@
 #include "goby/middleware/log/json_log_plugin.h"
 #include "goby/middleware/log/log_entry.h"               // for LogEntry
 #include "goby/middleware/log/log_plugin.h"              // for LogPlugin
+#include "goby/middleware/log/rules.h"
 #include "goby/middleware/marshalling/interface.h"       // for Marsha...
 #include "goby/middleware/protobuf/log_convert_tool_config.pb.h" // for LogToo...
 #include "goby/util/debug_logger/flex_ostream.h"         // for operat...
@@ -93,6 +95,8 @@ class LogTool : public goby::middleware::Application<protobuf::LogConvertToolCon
         // need to clear these objects before protobuf shutdown or else we get an invalid pointer error
         h5_writer_.reset();
 #endif
+        rules_.reset();
+        conditions_.reset();
 
         dccl::DynamicProtobufManager::protobuf_shutdown();
         for (void* handle : dl_handles_) dlclose(handle);
@@ -114,11 +118,20 @@ class LogTool : public goby::middleware::Application<protobuf::LogConvertToolCon
                 case protobuf::LogConvertToolConfig::DEBUG_TEXT: output_file += ".txt"; break;
                 case protobuf::LogConvertToolConfig::HDF5: output_file += ".h5"; break;
                 case protobuf::LogConvertToolConfig::JSON: output_file += ".json"; break;
+                case protobuf::LogConvertToolConfig::GOBY: output_file += "_subset.goby"; break;
             }
             return output_file;
         }
     }
     bool check_regexes(const goby::middleware::log::LogEntry& log_entry);
+    void create_rules();
+
+    struct Route
+    {
+        const std::vector<int>* conditions{nullptr};
+        goby::middleware::log::LogRules::Selection* selection{nullptr};
+    };
+    Route& route(const goby::middleware::log::LogEntry& log_entry);
 
     // never gets called
     void run() override {}
@@ -140,6 +153,15 @@ class LogTool : public goby::middleware::Application<protobuf::LogConvertToolCon
     std::regex group_regex_;
     std::regex exclude_type_regex_;
     std::regex exclude_group_regex_;
+
+    std::unique_ptr<goby::middleware::log::LogConditions> conditions_;
+    std::unique_ptr<goby::middleware::log::LogRules> rules_;
+    std::vector<bool> condition_fed_;
+    // group -> type -> scheme
+    std::unordered_map<std::string, std::unordered_map<std::string, std::unordered_map<int, Route>>>
+        routes_;
+
+    goby::middleware::log::LogContext out_context_;
 
 #ifdef HAS_HDF5
     std::unique_ptr<goby::middleware::hdf5::Writer> h5_writer_;
@@ -172,15 +194,22 @@ goby::apps::middleware::LogTool::LogTool()
         glog.is_die() && glog << "Could not open input_file: " << app_cfg().input_file(0)
                               << std::endl;
 
+    std::error_code ec;
+    if (std::filesystem::equivalent(app_cfg().input_file(0), output_file_path_, ec))
+        glog.is_die() && glog << "Output file " << output_file_path_
+                              << " is the input file: choose another with --output_file"
+                              << std::endl;
+
     glog.is_verbose() && glog << "Started conversion of " << app_cfg().input_file(0) << " to "
                               << output_file_path_ << std::endl;
 
     switch (app_cfg().format())
     {
         case protobuf::LogConvertToolConfig::DEBUG_TEXT:
-            f_out_.open(output_file_path_.c_str());
-            break;
         case protobuf::LogConvertToolConfig::JSON: f_out_.open(output_file_path_.c_str()); break;
+        case protobuf::LogConvertToolConfig::GOBY:
+            f_out_.open(output_file_path_.c_str(), std::ios::binary);
+            break;
 #ifdef HAS_HDF5
         case protobuf::LogConvertToolConfig::HDF5:
             h5_writer_ = std::make_unique<goby::middleware::hdf5::Writer>(
@@ -220,6 +249,16 @@ goby::apps::middleware::LogTool::LogTool()
 
     for (auto& p : plugins_) p.second->register_read_hooks(f_in_, log_context_);
 
+    if (app_cfg().format() == protobuf::LogConvertToolConfig::GOBY)
+    {
+        if (!f_out_.is_open())
+            glog.is_die() && glog << "Could not open output file: " << output_file_path_
+                                  << std::endl;
+        for (auto& p : plugins_) p.second->register_write_hooks(f_out_, out_context_);
+    }
+
+    create_rules();
+
     bool file_has_entries = false;
     while (true)
     {
@@ -229,8 +268,21 @@ goby::apps::middleware::LogTool::LogTool()
             log_entry.parse(&f_in_, log_context_);
             file_has_entries = true;
 
+            Route* r = rules_ ? &route(log_entry) : nullptr;
+            if (r)
+                conditions_->update(*r->conditions, log_entry);
+
             if (!check_regexes(log_entry))
                 continue;
+
+            if (r && !rules_->keep(*r->selection, log_entry.timestamp()))
+                continue;
+
+            if (app_cfg().format() == protobuf::LogConvertToolConfig::GOBY)
+            {
+                log_entry.serialize(&f_out_, out_context_);
+                continue;
+            }
 
             try
             {
@@ -272,6 +324,7 @@ goby::apps::middleware::LogTool::LogTool()
                         f_out_ << j->dump() << std::endl;
                         break;
                     }
+                    case protobuf::LogConvertToolConfig::GOBY: break;
                 }
             }
 
@@ -295,6 +348,7 @@ goby::apps::middleware::LogTool::LogTool()
                     case protobuf::LogConvertToolConfig::HDF5:
                         // nothing useful to write to the HDF5 file
                         break;
+                    case protobuf::LogConvertToolConfig::GOBY: break;
 
                     case protobuf::LogConvertToolConfig::JSON:
                         auto j = std::make_shared<nlohmann::json>();
@@ -340,7 +394,76 @@ goby::apps::middleware::LogTool::LogTool()
                    "--help for more details)"
                 << std::endl;
 
+    if (rules_)
+    {
+        for (int i = 0, n = conditions_->size(); i < n; ++i)
+            if (!condition_fed_[i])
+                glog.is_warn() &&
+                    glog << "Condition \"" << conditions_->cfg(i).name()
+                         << "\": no messages on group \"" << conditions_->cfg(i).group()
+                         << "\" of type \"" << conditions_->cfg(i).type() << "\" in "
+                         << app_cfg().input_file(0) << ", so it stayed "
+                         << (conditions_->cfg(i).initial() ? "true" : "false") << std::endl;
+    }
+
     quit();
+}
+
+void goby::apps::middleware::LogTool::create_rules()
+{
+    using goby::middleware::log::LogConditions;
+    conditions_ =
+        std::make_unique<LogConditions>(app_cfg().condition(), LogConditions::TypeCheck::DEFERRED);
+    bool valid = true;
+    for (int i = 0, n = conditions_->size(); i < n; ++i)
+    {
+        if (!conditions_->valid(i))
+        {
+            glog.is_warn() && glog << "Condition \"" << conditions_->cfg(i).name()
+                                   << "\" is invalid: " << conditions_->error(i) << std::endl;
+            valid = false;
+        }
+    }
+
+    auto rules = std::make_unique<goby::middleware::log::LogRules>(
+        app_cfg().rule(), app_cfg().default_action(), *conditions_);
+    for (const auto& e : rules->errors())
+    {
+        glog.is_warn() && glog << "Invalid rule: " << e << std::endl;
+        valid = false;
+    }
+    if (!valid)
+        glog.is_die() && glog << "Invalid condition or rule configuration" << std::endl;
+
+    if (!rules->keeps_all())
+    {
+        rules_ = std::move(rules);
+        condition_fed_.resize(conditions_->size(), false);
+    }
+}
+
+goby::apps::middleware::LogTool::Route&
+goby::apps::middleware::LogTool::route(const goby::middleware::log::LogEntry& log_entry)
+{
+    const std::string& group = log_entry.group();
+    auto& schemes = routes_[group][log_entry.type()];
+    auto it = schemes.find(log_entry.scheme());
+    if (it == schemes.end())
+    {
+        Route r;
+        try
+        {
+            r.conditions = &conditions_->fed_by(log_entry.scheme(), group, log_entry.type());
+        }
+        catch (const goby::middleware::log::LogException& e)
+        {
+            glog.is_die() && glog << e.what() << std::endl;
+        }
+        for (int c : *r.conditions) condition_fed_[c] = true;
+        r.selection = &rules_->select(log_entry.scheme(), group, log_entry.type());
+        it = schemes.emplace(log_entry.scheme(), r).first;
+    }
+    return it->second;
 }
 
 bool goby::apps::middleware::LogTool::check_regexes(

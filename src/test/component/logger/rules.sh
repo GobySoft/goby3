@@ -2,7 +2,8 @@
 # Runs rules.pb.cfg against gobyd and goby_logger, then checks the files goby_logger wrote: the
 # primary log has every test:: entry except the sensor messages sent while inside the box, the
 # sensors log has only sensor messages sent while driving (4 or 5 of them, each in its own 0.5 s
-# window), and the disabled log has no file.
+# window), and the disabled log has no file. Then goby log convert, given the same conditions and
+# rules (rules_convert.pb.cfg), must keep exactly the same entries from the "all" log.
 #
 # Usage: rules.sh <goby tool> <rules.pb.cfg>
 set -eu
@@ -26,10 +27,12 @@ fail()
 cd "$LOG_DIR"
 P=goby_test_logger_rules
 
-PRIMARY=$(ls ${P}_*.goby | grep -v -e _latest -e _sensors -e _broken || true)
+PRIMARY=$(ls ${P}_*.goby | grep -v -e _latest -e _sensors -e _broken -e _all || true)
 SENSORS=$(ls ${P}_*_sensors.goby | grep -v _latest || true)
+ALL=$(ls ${P}_*_all.goby | grep -v _latest || true)
 [ -f "$PRIMARY" ] || fail "expected one primary log file, found: $PRIMARY"
 [ -f "$SENSORS" ] || fail "expected one sensors log file, found: $SENSORS"
+[ -f "$ALL" ] || fail "expected one all log file, found: $ALL"
 ! ls | grep -q _broken || fail "the disabled log has a file"
 
 convert()
@@ -62,5 +65,22 @@ convert "$SENSORS" | awk -F ' [|] ' '$2 == "test::sensor" {
     if (NR > 1 && w == last) { print "two entries in window " w; bad = 1 }
     last = w
 } END { exit bad }' || fail "$SENSORS: more than one entry in a 0.5 s window"
+
+# goby log convert keeps what goby_logger kept from the same messages
+CFG="$(dirname "$TEST_FILE")/rules_convert.pb.cfg"
+"$GOBY" log convert "$ALL" --format GOBY -o converted_primary.goby -c "$CFG" \
+    --rule 'group_regex: "test::sensor" action: OMIT when: "in_box"'
+"$GOBY" log convert "$ALL" --format GOBY -o converted_sensors.goby -c "$CFG" \
+    --group_regex 'test::sensor' --rule 'action: OMIT unless: "driving"' --rule 'max_frequency: 2'
+convert "$PRIMARY" > primary.txt
+convert converted_primary.goby > converted_primary.txt
+convert "$SENSORS" > sensors.txt
+convert converted_sensors.goby > converted_sensors.txt
+[ -s primary.txt ] && [ -s sensors.txt ] || fail "nothing to compare"
+cmp -s primary.txt converted_primary.txt ||
+    fail "goby log convert kept other entries than the primary log: $(diff primary.txt converted_primary.txt)"
+cmp -s sensors.txt converted_sensors.txt ||
+    fail "goby log convert kept other entries than the sensors log: $(diff sensors.txt converted_sensors.txt)"
+echo "goby log convert kept the same $(wc -l < primary.txt) primary and $(wc -l < sensors.txt) sensors entries"
 
 echo "PASS"

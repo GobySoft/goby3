@@ -62,6 +62,7 @@ void LogContext::reset()
     type_index_ = 1;
     version_ = LogEntry::invalid_version;
     current_version_ = LogEntry::compiled_current_version;
+    writing_timestamp_ = {};
 }
 
 int& LogEntry::current_version_(LogContext::default_context().current_version_);
@@ -336,6 +337,8 @@ void LogEntry::serialize(std::ostream* s, LogContext& ctx) const
 {
     auto old_except_mask = s->exceptions();
     s->exceptions(std::ios::failbit | std::ios::badbit | std::ios::eofbit);
+
+    ctx.writing_timestamp_ = timestamp_;
 
     // write version
     if (ctx.version_ == invalid_version)

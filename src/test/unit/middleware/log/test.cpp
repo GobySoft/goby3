@@ -621,6 +621,47 @@ void default_context_matches_explicit_context()
     assert(bytes == slurp(path_explicit));
 }
 
+// ProtobufPlugin::parse_message() decodes a PROTOBUF entry as exactly one message: bytes that do
+// not parse throw LogException (they used to loop forever, as the partial message's size, zero,
+// never advanced the read position). An empty entry is one empty message.
+void parse_message_rejects_bad_bytes()
+{
+    std::cout << "Running parse_message bad bytes test" << std::endl;
+    goby::middleware::log::ProtobufPlugin pb_plugin;
+    const std::string type = TempSample::descriptor()->full_name();
+
+    for (const std::vector<unsigned char>& bad : std::vector<std::vector<unsigned char>>{
+             {0x0A, 0x05, 0x01},                                                 // truncated field
+             {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF}, // bad varint tag
+             {0x09, 0x00}})                                                      // truncated double
+    {
+        LogEntry entry(bad, goby::middleware::MarshallingScheme::PROTOBUF, type, tempgroup);
+        bool threw = false;
+        try
+        {
+            pb_plugin.parse_message(entry);
+        }
+        catch (goby::middleware::log::LogException& e)
+        {
+            threw = true;
+        }
+        assert(threw);
+    }
+
+    TempSample t;
+    t.set_temperature(12);
+    std::vector<unsigned char> good(t.ByteSizeLong());
+    t.SerializeToArray(good.data(), good.size());
+    LogEntry entry(good, goby::middleware::MarshallingScheme::PROTOBUF, type, tempgroup);
+    auto msgs = pb_plugin.parse_message(entry);
+    assert(msgs.size() == 1 && dynamic_cast<TempSample&>(*msgs[0]).temperature() == 12);
+
+    LogEntry empty(std::vector<unsigned char>(), goby::middleware::MarshallingScheme::PROTOBUF,
+                   type, tempgroup);
+    msgs = pb_plugin.parse_message(empty);
+    assert(msgs.size() == 1 && !dynamic_cast<TempSample&>(*msgs[0]).has_temperature());
+}
+
 int main(int /*argc*/, char* argv[])
 {
     goby::glog.add_stream(goby::util::logger::DEBUG3, &std::cerr);
@@ -646,6 +687,7 @@ int main(int /*argc*/, char* argv[])
 
     default_context_matches_explicit_context();
     write_read_two_contexts();
+    parse_message_rejects_bad_bytes();
 
     std::cout << "all tests passed" << std::endl;
 }

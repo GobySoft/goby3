@@ -130,7 +130,7 @@ template <int scheme> class ProtobufPluginBase : public LogPlugin
 
     void register_write_hooks(std::ofstream& out_log_file, LogContext& ctx) override
     {
-        auto state = std::make_shared<WriteState>(out_log_file, ctx);
+        auto state = std::make_shared<WriteState>(out_log_file, ctx, user_pool_first_);
         ctx.new_type_hook[scheme] = [state](const std::string& type)
         { add_new_protobuf_type(type, *state); };
     }
@@ -140,24 +140,47 @@ template <int scheme> class ProtobufPluginBase : public LogPlugin
         std::vector<std::shared_ptr<google::protobuf::Message>> msgs;
 
         const auto& data = log_entry.data();
-        auto bytes_begin = data.begin(), bytes_end = data.end(), actual_end = data.begin();
 
-        while (actual_end != bytes_end)
+        if constexpr (scheme == goby::middleware::MarshallingScheme::PROTOBUF)
         {
+            std::shared_ptr<google::protobuf::Message> msg;
             try
             {
-                auto msg = SerializerParserHelper<google::protobuf::Message, scheme>::parse(
-                    bytes_begin, bytes_end, actual_end, log_entry.type(), user_pool_first_);
-
-                find_unknown_fields(*msg);
-                msgs.push_back(msg);
+                msg.reset(
+                    dccl::DynamicProtobufManager::new_protobuf_message<google::protobuf::Message*>(
+                        log_entry.type(), user_pool_first_));
             }
             catch (std::exception& e)
             {
                 throw(log::LogException("Failed to create Protobuf message of type: " +
                                         log_entry.type() + ", reason: " + e.what()));
             }
-            bytes_begin = actual_end;
+            if (!msg->ParsePartialFromArray(data.data(), data.size()))
+                throw(log::LogException("Failed to parse " + std::to_string(data.size()) +
+                                        " bytes as Protobuf message of type: " + log_entry.type()));
+            find_unknown_fields(*msg);
+            msgs.push_back(msg);
+        }
+        else
+        {
+            auto bytes_begin = data.begin(), bytes_end = data.end(), actual_end = data.begin();
+            while (actual_end != bytes_end)
+            {
+                try
+                {
+                    auto msg = SerializerParserHelper<google::protobuf::Message, scheme>::parse(
+                        bytes_begin, bytes_end, actual_end, log_entry.type(), user_pool_first_);
+
+                    find_unknown_fields(*msg);
+                    msgs.push_back(msg);
+                }
+                catch (std::exception& e)
+                {
+                    throw(log::LogException("Failed to create Protobuf message of type: " +
+                                            log_entry.type() + ", reason: " + e.what()));
+                }
+                bytes_begin = actual_end;
+            }
         }
 
         return msgs;
@@ -166,9 +189,13 @@ template <int scheme> class ProtobufPluginBase : public LogPlugin
   private:
     struct WriteState
     {
-        WriteState(std::ofstream& out, LogContext& ctx) : out_log_file(out), ctx(ctx) {}
+        WriteState(std::ofstream& out, LogContext& ctx, bool user_pool_first)
+            : out_log_file(out), ctx(ctx), user_pool_first(user_pool_first)
+        {
+        }
         std::ofstream& out_log_file;
         LogContext& ctx;
+        bool user_pool_first;
         std::set<const google::protobuf::FileDescriptor*> written_file_desc;
         std::set<const google::protobuf::Descriptor*> written_desc;
     };
@@ -193,7 +220,7 @@ template <int scheme> class ProtobufPluginBase : public LogPlugin
             file_desc_proto.SerializeToArray(&data[0], data.size());
             LogEntry entry(data, goby::middleware::MarshallingScheme::PROTOBUF,
                            google::protobuf::FileDescriptorProto::descriptor()->full_name(),
-                           file_desc_group);
+                           file_desc_group, state.ctx.writing_timestamp());
             entry.serialize(&state.out_log_file, state.ctx);
         }
         else
@@ -207,7 +234,7 @@ template <int scheme> class ProtobufPluginBase : public LogPlugin
     static void add_new_protobuf_type(const std::string& protobuf_type, WriteState& state)
     {
         const google::protobuf::Descriptor* desc =
-            dccl::DynamicProtobufManager::find_descriptor(protobuf_type);
+            dccl::DynamicProtobufManager::find_descriptor(protobuf_type, state.user_pool_first);
         if (!desc)
         {
             goby::glog.is_warn() && goby::glog << "Unknown protobuf type: " << protobuf_type

@@ -30,7 +30,10 @@
 #include <iostream>
 #include <thread>
 
+#include <google/protobuf/descriptor.pb.h>
 #include <google/protobuf/text_format.h>
+
+#include "dccl/dynamic_protobuf_manager.h"
 
 #include "goby/middleware/log/log_entry.h"
 #include "goby/middleware/log/rules.h"
@@ -445,6 +448,65 @@ void test_circle()
     CHECK(one_deg > 111000 && one_deg < 111400);
 }
 
+// With TypeCheck::DEFERRED, a condition on a type that is not known yet (as in goby log convert,
+// where a type's descriptor is read from the log just before its first entry) is accepted, and
+// its field path is checked when fed_by() first matches it: a good path is fed, a bad one makes
+// fed_by() throw. With the default (AT_CONSTRUCTION) the same condition is invalid at once.
+void test_deferred_type_check()
+{
+    const std::string type = "goby.test.deferred.Status";
+    auto cfgs = conditions({R"(name: "good" group: "status" type: "goby.test.deferred.Status"
+                               field: "mode" op: EQ value: "RUN")",
+                            R"(name: "bad" group: "status2" type: "goby.test.deferred.Status"
+                               field: "no_such_field" op: EXISTS)",
+                            R"(name: "bad_regex" group: "status3" type: "goby.test.deferred.Status"
+                               field: "mode" op: REGEX value: "(")"});
+
+    LogConditions now(cfgs);
+    CHECK(!now.valid(0) && now.error(0).find("unknown Protobuf type") != std::string::npos);
+
+    LogConditions deferred(cfgs, LogConditions::TypeCheck::DEFERRED);
+    CHECK(deferred.valid(0));
+    CHECK(deferred.valid(1));
+    // problems that need no type are still found at construction
+    CHECK(!deferred.valid(2));
+
+    google::protobuf::FileDescriptorProto file;
+    CHECK(google::protobuf::TextFormat::ParseFromString(
+        R"(name: "goby/test/deferred.proto" package: "goby.test.deferred" syntax: "proto2"
+           message_type { name: "Status"
+                          field { name: "mode" number: 1 label: LABEL_OPTIONAL type: TYPE_STRING } })",
+        &file));
+    dccl::DynamicProtobufManager::add_protobuf_file(file);
+
+    auto msg = dccl::DynamicProtobufManager::new_protobuf_message<
+        std::unique_ptr<google::protobuf::Message>>(type);
+    msg->GetReflection()->SetString(msg.get(), msg->GetDescriptor()->FindFieldByName("mode"),
+                                    "RUN");
+    std::vector<unsigned char> data(msg->ByteSizeLong());
+    msg->SerializeToArray(data.data(), data.size());
+    log::LogEntry entry(data, MarshallingScheme::PROTOBUF, type, DynamicGroup("status"));
+
+    const auto& fed = deferred.fed_by(MarshallingScheme::PROTOBUF, "status", type);
+    CHECK(fed == std::vector<int>{0});
+    CHECK(!deferred.value(0));
+    deferred.update(fed, entry);
+    CHECK(deferred.value(0));
+
+    bool threw = false;
+    try
+    {
+        deferred.fed_by(MarshallingScheme::PROTOBUF, "status2", type);
+    }
+    catch (const log::LogException& e)
+    {
+        threw = true;
+        CHECK(std::string(e.what()).find("no_such_field") != std::string::npos);
+    }
+    CHECK(threw);
+    CHECK(!deferred.valid(1));
+}
+
 int main(int /*argc*/, char* argv[])
 {
     goby::glog.add_stream(goby::util::logger::DEBUG1, &std::cerr);
@@ -457,6 +519,7 @@ int main(int /*argc*/, char* argv[])
     test_rate_limit_warp();
     test_polygon();
     test_circle();
+    test_deferred_type_check();
 
     std::cout << "all tests passed" << std::endl;
     return 0;

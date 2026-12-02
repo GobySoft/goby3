@@ -23,7 +23,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <stdexcept>
 
 #include <google/protobuf/util/json_util.h>
 
@@ -86,12 +85,13 @@ double goby::middleware::log::distance(const protobuf::LatLonPoint& a, double la
 
 struct goby::middleware::log::LogConditions::Decoders
 {
+    ProtobufPlugin protobuf;
     DCCLPlugin dccl;
     JSONPlugin json;
 };
 
 goby::middleware::log::LogConditions::LogConditions(
-    const google::protobuf::RepeatedPtrField<protobuf::LogCondition>& cfgs)
+    const google::protobuf::RepeatedPtrField<protobuf::LogCondition>& cfgs, TypeCheck type_check)
     : decoders_(new Decoders)
 {
     for (const auto& cfg : cfgs)
@@ -103,6 +103,10 @@ goby::middleware::log::LogConditions::LogConditions(
             c.error = "duplicate condition name";
         else
             validate(c);
+
+        if (c.error.empty() && !check_type(c) && type_check == TypeCheck::AT_CONSTRUCTION)
+            c.error = "unknown Protobuf type '" + cfg.type() + "'";
+
         conditions_.push_back(std::move(c));
     }
 }
@@ -190,18 +194,23 @@ void goby::middleware::log::LogConditions::validate(Condition& c)
     {
         c.error = "cannot decode scheme " + MarshallingScheme::to_string(cfg.scheme()) +
                   " (use 1 (PROTOBUF), 2 (DCCL) or 7 (JSON))";
-        return;
     }
+}
 
-    if (cfg.scheme() == MarshallingScheme::JSON)
-        return;
+bool goby::middleware::log::LogConditions::check_type(Condition& c)
+{
+    const auto& cfg = c.cfg;
+    if (c.type_checked || cfg.scheme() == MarshallingScheme::JSON)
+    {
+        c.type_checked = true;
+        return true;
+    }
 
     const auto* desc = dccl::DynamicProtobufManager::find_descriptor(cfg.type());
     if (!desc)
-    {
-        c.error = "unknown Protobuf type '" + cfg.type() + "'";
-        return;
-    }
+        return false;
+
+    c.type_checked = true;
 
     auto check = [&](const std::string& name, const std::string& path)
     {
@@ -218,6 +227,7 @@ void goby::middleware::log::LogConditions::validate(Condition& c)
         check("inside.lat_field", cfg.inside().lat_field());
         check("inside.lon_field", cfg.inside().lon_field());
     }
+    return true;
 }
 
 const std::vector<int>& goby::middleware::log::LogConditions::fed_by(int scheme,
@@ -234,10 +244,17 @@ const std::vector<int>& goby::middleware::log::LogConditions::fed_by(int scheme,
             const auto& cfg = conditions_[i].cfg;
             if (!valid(i) || cfg.group() != group || cfg.type() != type)
                 continue;
-            if (cfg.has_scheme()
-                    ? scheme == cfg.scheme()
-                    : (scheme == MarshallingScheme::PROTOBUF || scheme == MarshallingScheme::DCCL))
-                fed.push_back(i);
+            if (!(cfg.has_scheme() ? scheme == cfg.scheme()
+                                   : (scheme == MarshallingScheme::PROTOBUF ||
+                                      scheme == MarshallingScheme::DCCL)))
+                continue;
+
+            auto& c = conditions_[i];
+            if (!check_type(c))
+                c.error = "unknown Protobuf type '" + cfg.type() + "'";
+            if (!c.error.empty())
+                throw LogException("Condition \"" + cfg.name() + "\": " + c.error);
+            fed.push_back(i);
         }
         it = schemes.emplace(scheme, std::move(fed)).first;
     }
@@ -266,14 +283,7 @@ bool goby::middleware::log::LogConditions::update(const std::vector<int>& condit
             }
             else
             {
-                // not ProtobufPlugin::parse_message(), which loops forever on bytes that do not parse
-                std::shared_ptr<google::protobuf::Message> pb(
-                    dccl::DynamicProtobufManager::new_protobuf_message<google::protobuf::Message*>(
-                        entry.type()));
-                const auto& data = entry.data();
-                if (!pb->ParseFromArray(data.data(), data.size()))
-                    throw std::runtime_error("does not parse as " + entry.type());
-                pbs.push_back(pb);
+                pbs = decoders_->protobuf.parse_message(entry);
             }
             google::protobuf::util::JsonPrintOptions opts;
             opts.preserve_proto_field_names = true;

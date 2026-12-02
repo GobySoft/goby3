@@ -211,6 +211,34 @@ To inspect a single file using `h5dump` you could run something like:
 goby log convert /var/log/goby/myfile.goby --format HDF5 && h5dump /var/log/goby/myfile.h5
 ```
 
+### Selecting entries
+
+By default every entry is converted. `--type_regex` and `--group_regex` (must match) and `--exclude_type_regex` and `--exclude_group_regex` (must not match) select entries by type and group. After them, `condition`, `rule` and `default_action` choose entries exactly as in [goby_logger's rules](#logging-rules), so a full log can be cut down offline to what a rule-based log would have kept from the same messages (`max_frequency` windows are aligned to the clock, so the same entries are kept). Each condition is updated from every entry on its group and type, even one the regexes exclude, and starts from `initial` in each input file. Conditions and rules are easiest to give in a configuration file (`-c convert.pb.cfg`), but can also be given on the command line:
+
+```
+goby log convert myfile.goby --format GOBY \
+    --condition 'name: "driving" group: "goby::middleware::frontseat::helm_state" type: "goby.middleware.frontseat.protobuf.HelmStateReport" field: "state" op: EQ value: "HELM_DRIVE"' \
+    --rule 'group_regex: "sonar::.*" when: "driving"' --rule 'max_frequency: 1'
+```
+
+A condition's type and field are checked once the log's embedded descriptor for that type has been read (or at startup, if the type is compiled in or loaded with `load_shared_library`). A condition whose group and type never appear in the log is reported, and keeps its `initial` value.
+
+### GOBY
+
+`--format GOBY` writes the selected entries to a new .goby file, with each entry's timestamp and data unchanged, and the Protobuf descriptors of the types it holds, so it can be read like any other log. The default output is `myfile_subset.goby`; to name it give `-o` (or a second argument that does not exist yet). The output may not be the input file.
+
+```
+goby log convert myfile.goby --format GOBY --group_regex 'goby::middleware::frontseat::.*' -o frontseat.goby
+```
+
+## goby log summary
+
+`goby log summary` lists the entries in one or more .goby files (or directories of them, summarized together) by scheme, group and type: the number of entries, their bytes on disk, the share of the total, the mean rate and the time (in seconds from the start) of the first and last entry, largest first. It reads only the entry headers, so it is fast and needs no Protobuf messages loaded. The group `goby::log::ProtobufFileDescriptor` holds the embedded descriptors. `--format JSON` writes the same as JSON, with absolute times.
+
+```
+goby log summary /var/log/goby/myfile.goby
+```
+
 ## goby_playback
 
 `goby_playback` simply writes some subset of the messages to the current `gobyd` `interprocess` layer from an existing log.

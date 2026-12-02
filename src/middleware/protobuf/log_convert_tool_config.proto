@@ -1,5 +1,6 @@
 syntax = "proto2";
 import "goby/middleware/protobuf/app_config.proto";
+import "goby/middleware/protobuf/log_rules.proto";
 import "goby/protobuf/option_extensions.proto";
 
 package goby.apps.middleware.protobuf;
@@ -50,7 +51,7 @@ message LogConvertToolConfig
     optional string output_file = 20 [(goby.field) = {
         description: "Output file to write (default is determined by input_file name "
                      "and output format, e.g. vehicle_20200204T121314.txt for "
-                     "DEBUG_TEXT, vehicle_20200204T121314.h5 for HDF5) [can omit --output_file if 2nd parameter]. Can only specify when single --input_file."
+                     "DEBUG_TEXT, vehicle_20200204T121314.h5 for HDF5, vehicle_20200204T121314_subset.goby for GOBY) [can omit --output_file if 2nd parameter; for GOBY only if that file does not exist yet]. Can only specify when single --input_file. Must not be the input_file."
         cfg { position: { enable: true }, cli_short: "o" }
     }];
 
@@ -59,6 +60,7 @@ message LogConvertToolConfig
         DEBUG_TEXT = 1;
         HDF5 = 2;
         JSON = 3;
+        GOBY = 4;
     }
 
     optional OutputFormat format = 30 [
@@ -97,5 +99,21 @@ message LogConvertToolConfig
             description: "Number of parallel jobs",
             cfg { cli_short: "j" }
         }
+    ];
+
+    repeated goby.middleware.protobuf.LogCondition condition = 50 [
+        (goby.field).description =
+            "Named condition for 'rule' (as in goby_logger), updated from the input's messages. "
+            "Each input file starts from 'initial'"
+    ];
+    repeated goby.middleware.protobuf.LogRule rule = 51 [
+        (goby.field).description =
+            "Rules (as in goby_logger) choosing which entries to convert, applied after the "
+            "regexes: the first matching rule whose conditions hold decides, otherwise "
+            "default_action"
+    ];
+    optional goby.middleware.protobuf.LogRule.Action default_action = 52 [
+        default = INCLUDE,
+        (goby.field).description = "Action for entries that no rule decides"
     ];
 }
