@@ -1,5 +1,4 @@
 include(../../middleware/single_thread_app1/test.cmake)
 create_single_thread_app1_test(udpm "")
-# Alone: it shares the default multicast address and port with the other udpm tests, and
-# multicast drops datagrams when the receiver is starved of CPU, while the test needs every one.
-set_tests_properties(goby_test_middleware_single_thread_app1_udpm PROPERTIES RUN_SERIAL TRUE)
+# on the default multicast address and port, so it hears the other udpm test that uses them
+set_property(TEST goby_test_middleware_single_thread_app1_udpm APPEND PROPERTY RESOURCE_LOCK udpm_default_port)
