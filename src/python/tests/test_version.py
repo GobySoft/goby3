@@ -34,9 +34,10 @@ class VersionTest(unittest.TestCase):
             )
             self.assertIsNotNone(match, f"GOBY_VERSION_{component} not found in {CMAKELISTS}")
             # The Debian packaging build patches the git description into GOBY_VERSION_PATCH
-            # (3.5.1+21+g2e2a9862 is written as PATCH "1+21+g2e2a9862"), so compare against the
+            # (3.5.1+21+g2e2a9862 is written as PATCH "1+21+g2e2a9862", and a build ahead of its
+            # release, 3.8.0~25+gd72447ad, as PATCH "0~25+gd72447ad"), so compare against the
             # release version only -- drift in the checked-in version is what this guards.
-            parts.append(match.group(1).split("+", 1)[0])
+            parts.append(re.split(r"[~+]", match.group(1), maxsplit=1)[0])
 
         expected = ".".join(parts)
         self.assertEqual(
