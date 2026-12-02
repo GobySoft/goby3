@@ -45,6 +45,7 @@
 - Fixed the Liaison Commander intermittently dropping a field's edit (most often when moving between fields with Tab): Wt handles a request's change events before its other events, so an edit that reached Liaison with another event (such as a timer's) was applied to the field after its change handler had run.
 - Fixed the Liaison Commander's incoming messages (acks, expiries and `notify_subscribe` messages) being clipped to nothing in the bottom-left panel with Wt 4.13.
 - Fixed a Julia task that subscribed twice to an INTERTHREAD group receiving each message twice per callback, and one full INTERTHREAD subscription stalling every other group ([#485](https://github.com/GobySoft/goby3/issues/485)).
+- Fixed a race at start-up in `goby_moos_gateway` plugins: a translator connected to MOOS while its constructor was still adding triggers; it now connects on its first `loop()` ([#510](https://github.com/GobySoft/goby3/pull/510)).
 - Fixed `goby::moos::MOOSTranslator`s built on several threads at once (as in `goby_moos_gateway`) racing on the shared algorithm table ([#511](https://github.com/GobySoft/goby3/pull/511)).
 
 ## Version 3.7.0
