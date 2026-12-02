@@ -218,6 +218,8 @@ job-template-deb-amd64: &job-template-deb-amd64
             # carry, and continuous builds don't make those.
             export CCACHE_IGNOREOPTIONS='-fdebug-prefix-map=*'
             export DEB_BUILD_OPTIONS="${DEB_BUILD_OPTIONS} noautodbgsym"
+            # Ubuntu's default LTO does its code generation at link time, which ccache can't cache
+            export DEB_BUILD_MAINT_OPTIONS="${DEB_BUILD_MAINT_OPTIONS:+${DEB_BUILD_MAINT_OPTIONS} }optimize=-lto"
           fi
           CONFIG_SITE=/etc/dpkg-cross/cross-config.${TARGET_ARCH} && dpkg-buildpackage -k19478082E2F8D3FE -a${TARGET_ARCH} ${DPKG_BUILDPACKAGE_BUILD_TYPE}
     - unless:
