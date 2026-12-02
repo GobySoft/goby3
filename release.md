@@ -16,6 +16,8 @@
 - `goby log convert --format GOBY` writes the selected entries to a new self-describing .goby file (default `<input>_subset.goby`) with their timestamps and data unchanged. `goby log convert` refuses to write over its input.
 - `goby log summary` lists entries, bytes, rate and time span per scheme, group and type of .goby files from the entry headers alone; `--format JSON` for JSON.
 - The descriptor entries a `LogPlugin` writes before an entry take that entry's timestamp (`LogContext::writing_timestamp()`) rather than the time of writing.
+- `goby log convert --format HDF5` leaves out Protobuf descriptors: fields whose type is from `google/protobuf/descriptor.proto` (such as the `FileDescriptorProto`s in intervehicle `Subscription` metadata, which were not written but were held in memory) and entries of these types. `--hdf5_include_descriptors` writes them.
+- `goby log convert --format HDF5` bounds the memory used to buffer messages: once its estimate passes `--hdf5_max_buffer_mb` (default 32), the message type holding the most is written out and its datasets are chunked; 0 holds every message as before. Chunks are now sized to their data (string chunks were always 256 characters wide), so files written with `--hdf5_chunk_length` are up to about half the size.
 
 ### Language bindings
 
@@ -61,6 +63,7 @@
 - `goby_liaison` loads `load_shared_library` before starting its threads, fixing an occasional crash at start-up ([#512](https://github.com/GobySoft/goby3/pull/512)).
 - `goby log convert` exits non-zero and names the file when a conversion fails (for example, `goby_log_tool` is killed for running out of memory, which left a near-empty `.h5`); the other files of a `-j` batch are still converted.
 - Fixed `goby log convert` on Ubuntu 22.04 (Boost 1.74) skipping the first `PATH` directory when starting `goby_log_tool`, so it could run a different `goby_log_tool` than the one first on the `PATH`.
+- Fixed `goby log convert --format HDF5 --hdf5_chunk_length N` crashing when a message type's entry count is an exact multiple of N.
 - Fixed `goby log convert` (and `goby zeromq subscribe` and `goby test`) looping forever, allocating memory, on a PROTOBUF message whose bytes do not parse; it is now reported as a message that could not be parsed. An empty PROTOBUF message is now decoded as one message with no fields set, rather than skipped.
 
 ## Version 3.7.0

@@ -213,6 +213,12 @@ To inspect a single file using `h5dump` you could run something like:
 goby log convert /var/log/goby/myfile.goby --format HDF5 && h5dump /var/log/goby/myfile.h5
 ```
 
+Each group and message type becomes an HDF5 group, and each field a dataset with one row per message: repeated fields add a dimension (the largest repeat count), and strings and bytes are fixed-width character arrays (the longest value), with a `_size` dataset for their lengths.
+
+Messages are buffered so that each dataset can be written at once. `--hdf5_max_buffer_mb` (default 32) bounds the estimated memory this takes: past it, the message type holding the most is written out, and its datasets are chunked so later messages can be appended. `--hdf5_chunk_length` also writes each message type every so many messages; `--hdf5_compression_level` compresses the chunks. `--hdf5_max_buffer_mb 0` holds every message until the end (or the chunk length), as before Goby 3.8.0.
+
+Protobuf descriptors are left out: fields whose type comes from `google/protobuf/descriptor.proto`, such as the `FileDescriptorProto`s in an intervehicle `Subscription`'s `metadata`, and entries of these types. They can be large, and the log carries the descriptors anyway. `--hdf5_include_descriptors` writes them.
+
 ### Selecting entries
 
 By default every entry is converted. `--type_regex` and `--group_regex` (must match) and `--exclude_type_regex` and `--exclude_group_regex` (must not match) select entries by type and group. After them, `condition`, `rule` and `default_action` choose entries exactly as in [goby_logger's rules](#logging-rules), so a full log can be cut down offline to what a rule-based log would have kept from the same messages (`max_frequency` windows are aligned to the clock, so the same entries are kept). Each condition is updated from every entry on its group and type, even one the regexes exclude, and starts from `initial` in each input file. Conditions and rules are easiest to give in a configuration file (`-c convert.pb.cfg`), but can also be given on the command line:

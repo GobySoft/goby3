@@ -215,7 +215,10 @@ goby::apps::middleware::LogTool::LogTool()
             h5_writer_ = std::make_unique<goby::middleware::hdf5::Writer>(
                 output_file_path_, app_cfg().write_hdf5_zero_length_dim(),
                 app_cfg().has_hdf5_chunk_length(), app_cfg().hdf5_chunk_length(),
-                app_cfg().has_hdf5_compression_level(), app_cfg().hdf5_compression_level());
+                app_cfg().has_hdf5_compression_level(), app_cfg().hdf5_compression_level(),
+                app_cfg().hdf5_include_descriptors(),
+                static_cast<std::size_t>(std::max(0, app_cfg().hdf5_max_buffer_mb())) * 1024 *
+                    1024);
             break;
 #endif
         default:

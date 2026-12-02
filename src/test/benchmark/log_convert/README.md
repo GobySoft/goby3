@@ -25,7 +25,7 @@ Cases (`--cases`, comma-separated, default all): `debug_text`, `debug_text_regex
 
 For each case it records wall time, user and system CPU, peak RSS (of `goby` and the `goby_log_tool` it runs, from `wait4`) and the output size, prints a table and writes `results.json` and `results.csv`. The input is read once beforehand so every case starts from a warm page cache. `goby log convert` runs the `goby_log_tool` found in `PATH`, so the script puts the `--goby` binary's directory first. `--direct` runs `goby_log_tool` itself, without the parent's 100 ms polling.
 
-A case fails when the command, or the `goby_log_tool` that `goby log convert` starts, exits non-zero, or the output is missing or empty. `goby log convert` itself exits 0 even when its `goby_log_tool` is killed (e.g. out of memory, leaving an empty `.h5`), so the script runs it through a small stand-in `goby_log_tool` that records the real one's exit status.
+A case fails when the command, or the `goby_log_tool` that `goby log convert` starts, exits non-zero, or the output is missing or empty. Before Goby 3.8.0, `goby log convert` exited 0 even when its `goby_log_tool` was killed (e.g. out of memory, leaving an empty `.h5`), so the script runs it through a small stand-in `goby_log_tool` that records the real one's exit status.
 
 `--memory-max 7G` runs each conversion under `systemd-run --user --scope -p MemoryMax=7G -p MemorySwapMax=0 -p OOMPolicy=continue`, so a conversion that runs away (the `hdf5` case on a large log) is killed and reported instead of taking the machine down. The limit counts page cache too, so keep it well above a few hundred MB.
 
