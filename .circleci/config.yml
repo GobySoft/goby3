@@ -830,7 +830,9 @@ jobs:
       - restore_cache: *restore-ccache
       - run:
           name: Build with AddressSanitizer (and LeakSanitizer)
-          command: mkdir -p build && cd build && cmake -DSANITIZE_ADDRESS=ON -Denable_testing=ON -Denable_llvm=OFF -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache .. && cmake --build . -- -j${SANITIZER_NUM_JOBS}
+          # An instrumented Python extension can't load into the uninstrumented interpreter, and
+          # libzenohc's Rust threads aren't instrumented, so neither binding is built here
+          command: mkdir -p build && cd build && cmake -DSANITIZE_ADDRESS=ON -Denable_testing=ON -Denable_llvm=OFF -Dbuild_python=OFF -Dbuild_zenoh=OFF -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache .. && cmake --build . -- -j${SANITIZER_NUM_JOBS}
       - run: *run-ccache-finish
       - save_cache: *save-ccache
       - run: &run-tests-sanitizers
@@ -881,7 +883,8 @@ jobs:
           command: docker exec tsan-build bash -c "apt-get update && apt-get dist-upgrade -y"
       - run:
           name: Build with ThreadSanitizer
-          command: docker exec tsan-build bash -c "mkdir -p /root/goby3/build && cd /root/goby3/build && cmake -DSANITIZE_THREAD=ON -Denable_testing=ON -Denable_llvm=OFF -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache .. && cmake --build . -- -j${SANITIZER_NUM_JOBS}"
+          # as for amd64-asan-build, neither the Python nor the Zenoh binding is built
+          command: docker exec tsan-build bash -c "mkdir -p /root/goby3/build && cd /root/goby3/build && cmake -DSANITIZE_THREAD=ON -Denable_testing=ON -Denable_llvm=OFF -Dbuild_python=OFF -Dbuild_zenoh=OFF -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache .. && cmake --build . -- -j${SANITIZER_NUM_JOBS}"
       - run:
           name: Show ccache statistics and trim the cache
           command: |
