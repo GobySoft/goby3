@@ -10,6 +10,8 @@
 - `goby::middleware::log::LogContext` holds the state of one `.goby` file (indexes, version and hooks), so a process can write or read several logs at once: `LogEntry::serialize`/`parse` and `LogPlugin::register_write_hooks`/`register_read_hooks` take a context. Calls without one use `LogContext::default_context()` and behave as before; a `LogPlugin` subclass now overrides the overloads that take a `LogContext&`.
 - `goby_logger` writes any number of secondary logs alongside the primary one, each with its own `type_regex` and `group_regex`, to `{platform}_{time}_{name}.goby` (`secondary_log`). `flush_interval` flushes a log to disk at least that often.
 - `LoggerRequest.log` names the logs a request acts on (`"primary"` or a `secondary_log` name; all logs if empty). `goby_logger` publishes `LoggerStatus` (each log's state, file, bytes and entries written) on `goby::logger::status` on every change and every `status_interval` seconds (default 10).
+- `goby_logger` rules choose which messages each log keeps: `rule` (per log, and at the top level for the primary log) includes or omits messages by group and type, `when`/`unless` named `condition`s hold, optionally at no more than `max_frequency`; `default_action` covers the rest. A condition tests a field of a message (as in `goby test`) or whether a position is `inside` a polygon or circle. `LoggerStatus.entries_omitted` counts the messages dropped.
+- `goby::middleware::log::LogConditions` and `LogRules` (`goby/middleware/log/rules.h`) evaluate these conditions and rules for other tools.
 
 ### Language bindings
 

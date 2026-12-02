@@ -22,13 +22,14 @@
 // You should have received a copy of the GNU General Public License
 // along with Goby.  If not, see <http://www.gnu.org/licenses/>.
 
-#include <algorithm>     // for find, find_if, none_of
+#include <algorithm>     // for find, find_if, any_of
 #include <atomic>        // for atomic
 #include <chrono>        // for duration
 #include <csignal>       // for sigaction
 #include <dlfcn.h>       // for dlclose
 #include <functional>    // for _Bind
 #include <memory>        // for unique_ptr
+#include <regex>         // for regex_replace
 #include <set>           // for set
 #include <string>        // for allocator
 #include <thread>        // for thread
@@ -45,6 +46,7 @@
 #include "goby/middleware/group.h"                            // for operat...
 #include "goby/middleware/log/groups.h"
 #include "goby/middleware/log/log_entry.h"         // for LogEntry
+#include "goby/middleware/log/rules.h"             // for LogConditions
 #include "goby/middleware/marshalling/interface.h" // for Marsha...
 #include "goby/middleware/protobuf/logger.pb.h"
 #include "goby/time/convert.h"                           // for file_str
@@ -61,6 +63,15 @@ using goby::glog;
 
 void signal_handler(int sig);
 
+namespace
+{
+std::string regex_escape(const std::string& s)
+{
+    static const std::regex special("[.^$|()\\[\\]{}*+?\\\\]");
+    return std::regex_replace(s, special, "\\$&");
+}
+} // namespace
+
 namespace goby
 {
 namespace apps
@@ -75,18 +86,7 @@ class Logger : public goby::zeromq::SingleThreadApplication<protobuf::LoggerConf
     Logger()
         : goby::zeromq::SingleThreadApplication<protobuf::LoggerConfig>(1 * boost::units::si::hertz)
     {
-        create_logs();
-
-        std::string timestamp = new_timestamp();
-        for (auto& log : logs_) open(*log, timestamp);
-
-        namespace sp = std::placeholders;
-        interprocess().subscribe_regex(
-            std::bind(&Logger::log, this, sp::_1, sp::_2, sp::_3, sp::_4),
-            {goby::middleware::MarshallingScheme::ALL_SCHEMES},
-            union_regex([](const LogWriter& l) { return l.cfg().type_regex(); }),
-            union_regex([](const LogWriter& l) { return l.cfg().group_regex(); }));
-
+        // before create_logs(), which looks up the conditions' types
         for (const auto& lib : cfg().load_shared_library())
         {
             // RTLD_NODELETE: keep the library mapped for the life of the process (even if
@@ -97,6 +97,29 @@ class Logger : public goby::zeromq::SingleThreadApplication<protobuf::LoggerConf
                 glog.is_die() && glog << "Failed to open library: " << lib << std::endl;
             dl_handles_.push_back(lib_handle);
         }
+
+        create_logs();
+
+        std::string timestamp = new_timestamp();
+        for (auto& log : logs_) open(*log, timestamp);
+
+        std::vector<std::string> condition_types, condition_groups;
+        for (int i = 0, n = conditions_->size(); i < n; ++i)
+        {
+            if (conditions_->valid(i))
+            {
+                condition_types.push_back(regex_escape(conditions_->cfg(i).type()));
+                condition_groups.push_back(regex_escape(conditions_->cfg(i).group()));
+            }
+        }
+
+        namespace sp = std::placeholders;
+        interprocess().subscribe_regex(
+            std::bind(&Logger::log, this, sp::_1, sp::_2, sp::_3, sp::_4),
+            {goby::middleware::MarshallingScheme::ALL_SCHEMES},
+            union_regex([](const LogWriter& l) { return l.cfg().type_regex(); }, condition_types),
+            union_regex([](const LogWriter& l) { return l.cfg().group_regex(); },
+                        condition_groups));
 
         interprocess().subscribe<goby::middleware::groups::logger_request>(
             [this](const goby::middleware::protobuf::LoggerRequest& request)
@@ -116,14 +139,27 @@ class Logger : public goby::zeromq::SingleThreadApplication<protobuf::LoggerConf
 
   private:
     void create_logs();
-    template <typename RegexOf> std::string union_regex(RegexOf regex_of) const;
+    template <typename RegexOf>
+    std::string union_regex(RegexOf regex_of, const std::vector<std::string>& extra) const;
     std::string new_timestamp() const
     {
         return cfg().omit().file_timestamp() ? "" : std::string("_") + goby::time::file_str();
     }
     void open(LogWriter& log, const std::string& timestamp);
     void handle_request(const goby::middleware::protobuf::LoggerRequest& request);
-    const std::vector<LogWriter*>& route(const std::string& type, const std::string& group);
+    struct Route
+    {
+        // conditions updated by these entries
+        std::vector<int> conditions;
+        struct Target
+        {
+            LogWriter* log;
+            goby::middleware::log::LogRules::Selection* selection;
+        };
+        // logs whose regexes match
+        std::vector<Target> targets;
+    };
+    Route& route(int scheme, const std::string& type, const std::string& group);
     void publish_status();
 
     void log(const std::vector<unsigned char>& data, int scheme, const std::string& type,
@@ -131,10 +167,11 @@ class Logger : public goby::zeromq::SingleThreadApplication<protobuf::LoggerConf
     void loop() override;
 
   private:
+    std::unique_ptr<goby::middleware::log::LogConditions> conditions_;
     // primary first
     std::vector<std::unique_ptr<LogWriter>> logs_;
-    // group -> type -> logs whose regexes match
-    std::unordered_map<std::string, std::unordered_map<std::string, std::vector<LogWriter*>>>
+    // group -> type -> scheme -> route
+    std::unordered_map<std::string, std::unordered_map<std::string, std::unordered_map<int, Route>>>
         routes_;
 
     std::vector<void*> dl_handles_;
@@ -184,6 +221,12 @@ void goby::apps::zeromq::Logger::create_logs()
 {
     const std::string platform = cfg().interprocess().platform();
 
+    conditions_.reset(new goby::middleware::log::LogConditions(cfg().condition()));
+    for (int i = 0, n = conditions_->size(); i < n; ++i)
+        if (!conditions_->valid(i))
+            glog.is_warn() && glog << "Condition \"" << conditions_->cfg(i).name()
+                                   << "\" is invalid: " << conditions_->error(i) << std::endl;
+
     protobuf::LoggerConfig::Log primary_cfg;
     primary_cfg.set_name(primary_log_name);
     primary_cfg.set_log_dir(cfg().log_dir());
@@ -192,9 +235,11 @@ void goby::apps::zeromq::Logger::create_logs()
     primary_cfg.set_log_at_startup(cfg().log_at_startup());
     if (cfg().has_flush_interval())
         primary_cfg.set_flush_interval(cfg().flush_interval());
+    *primary_cfg.mutable_rule() = cfg().rule();
+    primary_cfg.set_default_action(cfg().default_action());
 
-    logs_.emplace_back(
-        new LogWriter(primary_cfg, cfg().log_dir() + "/" + platform, "", cfg().omit()));
+    logs_.emplace_back(new LogWriter(primary_cfg, cfg().log_dir() + "/" + platform, "",
+                                     cfg().omit(), *conditions_));
     if (logs_.front()->disabled())
         glog.is_die() && glog << logs_.front()->error() << std::endl;
 
@@ -216,7 +261,8 @@ void goby::apps::zeromq::Logger::create_logs()
             log_cfg.set_log_dir(cfg().log_dir());
 
         auto file_base = log_cfg.log_dir() + "/" + platform;
-        logs_.emplace_back(new LogWriter(log_cfg, file_base, "_" + name, cfg().omit()));
+        logs_.emplace_back(
+            new LogWriter(log_cfg, file_base, "_" + name, cfg().omit(), *conditions_));
         if (logs_.back()->disabled())
             glog.is_warn() && glog << "Log \"" << name << "\" disabled: " << logs_.back()->error()
                                    << std::endl;
@@ -224,17 +270,19 @@ void goby::apps::zeromq::Logger::create_logs()
 }
 
 template <typename RegexOf>
-std::string goby::apps::zeromq::Logger::union_regex(RegexOf regex_of) const
+std::string goby::apps::zeromq::Logger::union_regex(RegexOf regex_of,
+                                                    const std::vector<std::string>& extra) const
 {
     std::vector<std::string> regexes;
-    for (const auto& log : logs_)
+    auto add = [&regexes](const std::string& regex)
     {
-        if (log->disabled())
-            continue;
-        auto regex = regex_of(*log);
         if (std::find(regexes.begin(), regexes.end(), regex) == regexes.end())
             regexes.push_back(regex);
-    }
+    };
+    for (const auto& log : logs_)
+        if (!log->disabled())
+            add(regex_of(*log));
+    for (const auto& regex : extra) add(regex);
 
     if (regexes.size() == 1)
         return regexes.front();
@@ -337,18 +385,19 @@ void goby::apps::zeromq::Logger::handle_request(
     publish_status();
 }
 
-const std::vector<goby::apps::zeromq::LogWriter*>&
-goby::apps::zeromq::Logger::route(const std::string& type, const std::string& group)
+goby::apps::zeromq::Logger::Route&
+goby::apps::zeromq::Logger::route(int scheme, const std::string& type, const std::string& group)
 {
-    auto& types = routes_[group];
-    auto it = types.find(type);
-    if (it == types.end())
+    auto& schemes = routes_[group][type];
+    auto it = schemes.find(scheme);
+    if (it == schemes.end())
     {
-        std::vector<LogWriter*> matching;
+        Route r;
+        r.conditions = conditions_->fed_by(scheme, group, type);
         for (auto& log : logs_)
             if (log->matches(type, group))
-                matching.push_back(log.get());
-        it = types.emplace(type, std::move(matching)).first;
+                r.targets.push_back({log.get(), log->select(scheme, group, type)});
+        it = schemes.emplace(scheme, std::move(r)).first;
     }
     return it->second;
 }
@@ -383,9 +432,10 @@ void goby::apps::zeromq::Logger::loop()
 void goby::apps::zeromq::Logger::log(const std::vector<unsigned char>& data, int scheme,
                                      const std::string& type, const goby::middleware::Group& group)
 {
-    const auto& targets = route(type, group);
-    if (std::none_of(targets.begin(), targets.end(),
-                     [](const LogWriter* log) { return log->active(); }))
+    auto& r = route(scheme, type, group);
+    const bool any_active = std::any_of(r.targets.begin(), r.targets.end(),
+                                        [](const Route::Target& t) { return t.log->active(); });
+    if (!any_active && r.conditions.empty())
         return;
 
     glog.is_debug1() && glog << "Received " << data.size()
@@ -393,5 +443,6 @@ void goby::apps::zeromq::Logger::log(const std::vector<unsigned char>& data, int
                              << type << ", " << group << "]" << std::endl;
 
     goby::middleware::log::LogEntry entry(data, scheme, type, group);
-    for (LogWriter* log : targets) log->write(entry);
+    conditions_->update(r.conditions, entry);
+    for (const auto& target : r.targets) target.log->write(entry, target.selection);
 }

@@ -48,6 +48,7 @@
 #include "goby/exception.h"
 #include "goby/middleware/coroner/groups.h"
 #include "goby/middleware/log/dccl_log_plugin.h"
+#include "goby/middleware/log/field_condition.h"
 #include "goby/middleware/log/json_log_plugin.h"
 #include "goby/middleware/log/log_entry.h"
 #include "goby/middleware/log/protobuf_log_plugin.h"
@@ -211,52 +212,9 @@ inline std::uint32_t get_group_field(const google::protobuf::Message& msg,
 
 namespace detail
 {
-inline std::string json_scalar_to_string(const nlohmann::json& j)
-{
-    return j.is_string() ? j.get<std::string>() : j.dump();
-}
-
-inline bool json_is_numeric(const nlohmann::json& j, double& d)
-{
-    if (j.is_number())
-    {
-        d = j.get<double>();
-        return true;
-    }
-    if (j.is_string())
-    {
-        const std::string s = j.get<std::string>();
-        char* end = nullptr;
-        d = std::strtod(s.c_str(), &end);
-        return !s.empty() && end && *end == '\0';
-    }
-    return false;
-}
-
-/// Resolve a dotted path with optional [n] indices, e.g. "pos.lat" or "wp[0].id"
-inline const nlohmann::json* json_lookup(const nlohmann::json& root, const std::string& path)
-{
-    static const std::regex token_regex("([^.\\[\\]]+)|\\[([0-9]+)\\]");
-    const nlohmann::json* cur = &root;
-    for (auto it = std::sregex_iterator(path.begin(), path.end(), token_regex);
-         it != std::sregex_iterator(); ++it)
-    {
-        if ((*it)[1].matched)
-        {
-            if (!cur->is_object() || !cur->contains((*it)[1].str()))
-                return nullptr;
-            cur = &(*cur)[(*it)[1].str()];
-        }
-        else
-        {
-            const auto idx = std::stoul((*it)[2].str());
-            if (!cur->is_array() || idx >= cur->size())
-                return nullptr;
-            cur = &(*cur)[idx];
-        }
-    }
-    return cur;
-}
+using log::field_condition::json_is_numeric;
+using log::field_condition::json_lookup;
+using log::field_condition::json_scalar_to_string;
 
 /// Every value in `expected` must be present and equal in `actual`
 inline bool json_subset(const nlohmann::json& expected, const nlohmann::json& actual,
@@ -295,51 +253,7 @@ inline bool json_subset(const nlohmann::json& expected, const nlohmann::json& ac
 inline bool evaluate_condition(const protobuf::PubSubTestCondition& cond, const nlohmann::json& msg,
                                std::string& why)
 {
-    using Op = protobuf::PubSubTestCondition;
-    const nlohmann::json* value = json_lookup(msg, cond.field());
-
-    if (cond.op() == Op::EXISTS || cond.op() == Op::ABSENT)
-    {
-        const bool exists = value != nullptr;
-        if (exists != (cond.op() == Op::EXISTS))
-            why = cond.field() + (exists ? ": present" : ": absent");
-        return exists == (cond.op() == Op::EXISTS);
-    }
-
-    if (!value)
-    {
-        why = cond.field() + ": absent";
-        return false;
-    }
-
-    const std::string actual = json_scalar_to_string(*value);
-    bool ok = false;
-    switch (cond.op())
-    {
-        case Op::REGEX: ok = std::regex_match(actual, std::regex(cond.value())); break;
-        case Op::EXISTS:
-        case Op::ABSENT: break;
-        default:
-        {
-            double a, b;
-            const bool numeric =
-                json_is_numeric(*value, a) && json_is_numeric(nlohmann::json(cond.value()), b);
-            const int cmp = numeric ? (a < b ? -1 : (a > b ? 1 : 0)) : actual.compare(cond.value());
-            switch (cond.op())
-            {
-                case Op::EQ: ok = cmp == 0; break;
-                case Op::NE: ok = cmp != 0; break;
-                case Op::LT: ok = cmp < 0; break;
-                case Op::LE: ok = cmp <= 0; break;
-                case Op::GT: ok = cmp > 0; break;
-                case Op::GE: ok = cmp >= 0; break;
-                default: break;
-            }
-        }
-    }
-    if (!ok)
-        why = cond.field() + " " + Op::Op_Name(cond.op()) + " " + cond.value() + ": got " + actual;
-    return ok;
+    return log::field_condition::evaluate(cond, msg, why);
 }
 
 /// Every field set in `expected` must equal its counterpart in `actual`
@@ -960,48 +874,9 @@ class PubSubTestValidator
     void check_field_path(const std::string& loc, const std::string& path,
                           const google::protobuf::Descriptor* desc)
     {
-        static const std::regex token_regex("([^.\\[\\]]+)|\\[([0-9]+)\\]");
-        const google::protobuf::FieldDescriptor* field = nullptr;
-        bool indexed = false;
-        for (auto it = std::sregex_iterator(path.begin(), path.end(), token_regex);
-             it != std::sregex_iterator(); ++it)
-        {
-            if ((*it)[1].matched)
-            {
-                if (field && field->is_repeated() && !indexed)
-                {
-                    add(loc, "'" + field->name() + "' is repeated; index it, e.g. '" +
-                                 field->name() + "[0]'");
-                    return;
-                }
-                if (field)
-                {
-                    if (field->cpp_type() != google::protobuf::FieldDescriptor::CPPTYPE_MESSAGE)
-                    {
-                        add(loc, "'" + field->name() + "' is not a message");
-                        return;
-                    }
-                    desc = field->message_type();
-                }
-                field = desc->FindFieldByName((*it)[1].str());
-                indexed = false;
-                if (!field)
-                {
-                    add(loc, desc->full_name() + " has no field '" + (*it)[1].str() + "'");
-                    return;
-                }
-            }
-            else
-            {
-                if (!field || !field->is_repeated() || indexed)
-                {
-                    add(loc,
-                        "index " + (*it)[0].str() + " applied to a field that is not repeated");
-                    return;
-                }
-                indexed = true;
-            }
-        }
+        const std::string problem = log::field_condition::check_field_path(path, desc);
+        if (!problem.empty())
+            add(loc, problem);
     }
 
     void check_publish(const std::string& loc, const protobuf::PubSubTestPublish& pub)

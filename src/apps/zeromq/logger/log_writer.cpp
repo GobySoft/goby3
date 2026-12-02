@@ -35,11 +35,13 @@
 using goby::glog;
 
 goby::apps::zeromq::LogWriter::LogWriter(protobuf::LoggerConfig::Log cfg, std::string file_base,
-                                         std::string file_suffix, protobuf::LoggerConfig::Omit omit)
+                                         std::string file_suffix, protobuf::LoggerConfig::Omit omit,
+                                         const goby::middleware::log::LogConditions& conditions)
     : cfg_(std::move(cfg)),
       file_base_(std::move(file_base)),
       file_suffix_(std::move(file_suffix)),
       omit_(std::move(omit)),
+      rules_(cfg_.rule(), cfg_.default_action(), conditions),
       logging_(cfg_.log_at_startup())
 {
     try
@@ -50,6 +52,13 @@ goby::apps::zeromq::LogWriter::LogWriter(protobuf::LoggerConfig::Log cfg, std::s
     catch (const std::regex_error& e)
     {
         disable("Invalid type_regex or group_regex: " + std::string(e.what()));
+    }
+
+    if (!disabled_ && !rules_.errors().empty())
+    {
+        std::string errors;
+        for (const auto& e : rules_.errors()) errors += (errors.empty() ? "" : "; ") + e;
+        disable("Invalid rules: " + errors);
     }
 
     if (cfg_.has_flush_interval() && cfg_.flush_interval() > 0)
@@ -94,6 +103,7 @@ bool goby::apps::zeromq::LogWriter::open(const std::string& timestamp)
 
     error_.clear();
     entries_written_ = 0;
+    entries_omitted_ = 0;
     next_flush_ = goby::time::SteadyClock::now() + flush_interval_;
 
     glog.is_verbose() && glog << "Logging to: " << file_path_ << std::endl;
@@ -137,10 +147,17 @@ void goby::apps::zeromq::LogWriter::close()
     chmod(file_path_.c_str(), S_IRUSR | S_IRGRP);
 }
 
-void goby::apps::zeromq::LogWriter::write(const goby::middleware::log::LogEntry& entry)
+void goby::apps::zeromq::LogWriter::write(const goby::middleware::log::LogEntry& entry,
+                                          goby::middleware::log::LogRules::Selection* selection)
 {
     if (!active())
         return;
+
+    if (selection && !rules_.keep(*selection, entry.timestamp()))
+    {
+        ++entries_omitted_;
+        return;
+    }
 
     entry.serialize(out_.get(), ctx_);
     ++entries_written_;
@@ -170,7 +187,7 @@ void goby::apps::zeromq::LogWriter::fill_status(
         if (pos >= 0)
             status->set_bytes_written(pos);
         status->set_entries_written(entries_written_);
-        status->set_entries_omitted(0);
+        status->set_entries_omitted(entries_omitted_);
     }
     if (!error_.empty())
         status->set_error(error_);

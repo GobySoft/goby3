@@ -33,6 +33,7 @@
 #include "goby/middleware/log/dccl_log_plugin.h"
 #include "goby/middleware/log/log_entry.h"
 #include "goby/middleware/log/protobuf_log_plugin.h"
+#include "goby/middleware/log/rules.h"
 #include "goby/middleware/protobuf/logger.pb.h"
 #include "goby/time/steady_clock.h"
 #include "goby/zeromq/protobuf/logger_config.pb.h"
@@ -49,8 +50,10 @@ namespace zeromq
 class LogWriter
 {
   public:
+    /// \param conditions Used by the log's rules; must outlive this object
     LogWriter(protobuf::LoggerConfig::Log cfg, std::string file_base, std::string file_suffix,
-              protobuf::LoggerConfig::Omit omit);
+              protobuf::LoggerConfig::Omit omit,
+              const goby::middleware::log::LogConditions& conditions);
     ~LogWriter();
     LogWriter(const LogWriter&) = delete;
     LogWriter& operator=(const LogWriter&) = delete;
@@ -80,7 +83,16 @@ class LogWriter
     bool disabled() const { return disabled_; }
     const std::string& error() const { return error_; }
 
-    void write(const goby::middleware::log::LogEntry& entry);
+    /// \brief The rules' cached selection for a scheme, group and type; nullptr if the log keeps every entry
+    goby::middleware::log::LogRules::Selection* select(int scheme, const std::string& group,
+                                                       const std::string& type)
+    {
+        return rules_.keeps_all() ? nullptr : &rules_.select(scheme, group, type);
+    }
+
+    /// \param selection From select() for the entry's scheme, group and type
+    void write(const goby::middleware::log::LogEntry& entry,
+               goby::middleware::log::LogRules::Selection* selection);
     void flush_if_due(goby::time::SteadyClock::time_point now);
 
     void fill_status(goby::middleware::protobuf::LoggerStatus::Log* status);
@@ -96,6 +108,7 @@ class LogWriter
 
     std::regex type_regex_;
     std::regex group_regex_;
+    goby::middleware::log::LogRules rules_;
 
     std::string file_path_;
     std::unique_ptr<std::ofstream> out_;
@@ -108,6 +121,7 @@ class LogWriter
     std::string error_;
 
     std::uint64_t entries_written_{0};
+    std::uint64_t entries_omitted_{0};
 
     goby::time::SteadyClock::duration flush_interval_{0};
     goby::time::SteadyClock::time_point next_flush_;
