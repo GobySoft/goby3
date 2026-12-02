@@ -13,10 +13,9 @@ if(build_python)
 endif()
 
 # The two generators read the same interface.yml format, so they must accept and reject the same
-# corpus. Checking that starts Julia once per case, which takes a couple of minutes, so it is
-# opt-in and left to the CI job that has Julia rather than run on every local build.
+# corpus. Checking that needs Julia with Goby.jl's packages as well as python3, so it is opt-in.
 option(enable_interface_conformance_test
-  "Run the interface.yml cross-language conformance test (slow: starts Julia once per corpus case)"
+  "Run the interface.yml cross-language conformance test (needs build_julia and python3)"
   OFF)
 
 if(enable_interface_conformance_test)
