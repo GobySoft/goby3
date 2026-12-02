@@ -267,14 +267,6 @@ filter-template-master-only: &filter-template-master-only
       only:
         - "3.0"
 
-# TEMPORARY: runs one package build per distribution on this branch to test the new images
-filter-template-ci-test: &filter-template-ci-test
-  filters:
-    branches:
-      only:
-        - "3.0"
-        - "claude/vigilant-mccarthy-8ph4hq"
-
 filter-template-non-master: &filter-template-non-master
   filters:
     branches:
@@ -317,10 +309,10 @@ workflows:
           <<: *filter-template-non-master
 
       - get-orig-source:
-          <<: *filter-template-ci-test
+          <<: *filter-template-master-only
 
       - amd64-bookworm-deb-build:
-          <<: *filter-template-ci-test
+          <<: *filter-template-master-only
           requires:
             - get-orig-source
       - amd64-trixie-deb-build:
@@ -332,7 +324,7 @@ workflows:
           requires:
             - get-orig-source
       - arm64-trixie-deb-build:
-          <<: *filter-template-ci-test
+          <<: *filter-template-master-only
           requires:
             - get-orig-source
       - armhf-bookworm-deb-build:
@@ -353,7 +345,7 @@ workflows:
           requires:
             - get-orig-source
       - armhf-jammy-deb-build:
-          <<: *filter-template-ci-test
+          <<: *filter-template-master-only
           requires:
             - get-orig-source
             
@@ -366,7 +358,7 @@ workflows:
           requires:
             - get-orig-source
       - arm64-noble-deb-build:
-          <<: *filter-template-ci-test
+          <<: *filter-template-master-only
           requires:
             - get-orig-source
       - arm64-resolute-deb-build:
@@ -378,17 +370,12 @@ workflows:
           requires:
             - get-orig-source
       - armhf-resolute-deb-build:
-          <<: *filter-template-ci-test
+          <<: *filter-template-master-only
           requires:
             - get-orig-source
             
       # always do the continuous upload if we did the deb builds
       - continuous-upload:
-          # TEMPORARY: never upload the packages the test jobs build on this branch
-          filters:
-            branches:
-              only:
-                - "3.0"
           requires:
             - amd64-bookworm-deb-build
             - amd64-trixie-deb-build
