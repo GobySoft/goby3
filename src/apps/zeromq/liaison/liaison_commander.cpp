@@ -29,6 +29,7 @@
 #include <limits>   // for numeric_limits
 #include <list>     // for operator!=
 #include <memory>   // for shared_ptr
+#include <optional> // for optional
 #include <regex>    // for match_result...
 #include <sstream>  // for basic_string...
 #include <utility>  // for pair, make_pair
@@ -2071,9 +2072,24 @@ std::unique_ptr<WLineEdit> goby::apps::zeromq::LiaisonCommander::ControlsContain
     }
 
     auto line_edit_raw = line_edit.get();
+    auto changed_text = std::make_shared<std::optional<Wt::WString>>();
     line_edit->changed().connect(
-        [this, message, field_desc, line_edit_raw, index]()
-        { handle_line_field_changed(message, field_desc, line_edit_raw, index); });
+        [this, message, field_desc, line_edit_raw, index, changed_text]()
+        {
+            *changed_text = line_edit_raw->text();
+            handle_line_field_changed(message, field_desc, line_edit_raw, index);
+        });
+
+    // Wt handles a request's change events before its other events, so an edit sent with an
+    // earlier event can reach the widget after its change handler has run
+    line_edit->blurred().connect(
+        [this, message, field_desc, line_edit_raw, index, changed_text]()
+        {
+            auto text = std::move(*changed_text);
+            changed_text->reset();
+            if (text && *text != line_edit_raw->text())
+                handle_line_field_changed(message, field_desc, line_edit_raw, index);
+        });
 
     line_edit->focussed().connect([this, line_edit_raw]() { handle_focus_changed(line_edit_raw); });
 

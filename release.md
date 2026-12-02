@@ -2,6 +2,10 @@
 
 ## Version 3.8.0
 
+### Middleware
+
+- The UDPM portal requests a 1 MiB socket receive buffer, so a receiver that falls briefly behind no longer drops packets of a large message (or the messages after it); `receive_buffer_bytes` sets the size (0 for the OS default), up to Linux's `net.core.rmem_max` ([#508](https://github.com/GobySoft/goby3/pull/508)).
+
 ### Language bindings
 
 - Julia INTERTHREAD subscriptions each have a bounded queue: `Goby.subscribe(...; capacity, overflow)` with overflow `:block` (default), `:drop_oldest`, `:drop_newest` or `:error`. A full queue holds up only its own group's publishers, and `Goby.interthread_stats()` reports drops ([#485](https://github.com/GobySoft/goby3/issues/485)).
@@ -15,6 +19,10 @@
 - `goby test run` prints each part of its report as it finishes when stdout is a terminal, with a line naming the run in progress; `--progress true|false` overrides ([#494](https://github.com/GobySoft/goby3/pull/494)).
 - `goby_clang_tool -gen -interthread-manifest` adds a Julia or Python application's declared interthread to its interface file, and draws each outer-layer call on the thread its `interface.yml` gives; `goby_add_julia_app()` and `goby_add_python_app()` write the manifest and pass it on. `goby interface` draws each task or thread and validates its subscriptions ([#484](https://github.com/GobySoft/goby3/issues/484)).
 
+### Acomms
+
+- The Iridium driver's `csq_timeout` sets how long it waits for a reply to `+CSQ` before resending it (default 15 s, as before) ([#505](https://github.com/GobySoft/goby3/pull/505)).
+
 ### Liaison
 
 - Commander records `external_data` from when `goby_liaison` starts, once for every browser, so a message that arrived before the command was opened (such as a point sent from the Map tab) can be loaded, and two open browsers no longer record each message twice ([#501](https://github.com/GobySoft/goby3/pull/501)).
@@ -22,6 +30,9 @@
 - `goby_liaison` keeps the Map tab's positions from when it starts, so a page opened later shows earlier tracks and every browser shows the same; `history_seconds` sets how long track points are kept. The map's script is now `js/liaison_map.js` in the docroot ([#492](https://github.com/GobySoft/goby3/pull/492)).
 - The Map tab takes positions and list columns from any message through a `MAPPED` source's field paths, in lat/lon or local x/y. Each source has its own layer (e.g. Contacts), symbols follow the vehicle type, `style` rules set colour, symbol or hide vehicles, and uncertainty ellipses are drawn ([#495](https://github.com/GobySoft/goby3/pull/495)).
 - Added `goby.middleware.protobuf.map.Feature` on `goby::middleware::map::feature`: points, paths, circles, ellipses, rays and images, in lat/lon, x/y on the datum or relative to a vehicle, replaced by id and erased or expired. The Map tab draws them, and the `feature` and `grid` options draw configured ones and a local x/y grid; the cursor's x/y is shown with `app.geodesy` ([#496](https://github.com/GobySoft/goby3/pull/496)).
+- The Map tab's `action`s add buttons and right-click menu entries (on the map or a vehicle) that publish configured messages, with the point or vehicle clicked filled in as `$(LAT)`, `$(LON)`, `$(XPOS)`, `$(YPOS)` and `$(NAME)`; `confirm` asks first ([#498](https://github.com/GobySoft/goby3/pull/498)).
+- A Map action whose `value` uses `$(POINTS)` sends a route built by right-clicking the map (Add to route, Undo point, Clear route), each point written with the publish's `point` template and joined by `point_separator` ([#502](https://github.com/GobySoft/goby3/pull/502)).
+- The Map tab's Ruler measures range and true bearing (and x/y with `app.geodesy`) between points, vehicles it follows, and the nearest edge of a feature such as an op box ([#506](https://github.com/GobySoft/goby3/pull/506)).
 
 ### Documentation
 
@@ -31,7 +42,7 @@
 
 - Fixed a position with a NaN latitude or longitude stopping the Liaison Map tab from updating; such positions are now ignored ([#481](https://github.com/GobySoft/goby3/issues/481)).
 - `goby_liaison` opens the tab a URL names (e.g. `http://host:port/map`) instead of always the first tab ([#490](https://github.com/GobySoft/goby3/pull/490)).
-- Fixed the Liaison Commander intermittently dropping a field's edit (most often when moving between fields with Tab) when the edit reached Liaison in the same request as the periodic update of the message's time field.
+- Fixed the Liaison Commander intermittently dropping a field's edit (most often when moving between fields with Tab): Wt handles a request's change events before its other events, so an edit that reached Liaison with another event (such as a timer's) was applied to the field after its change handler had run.
 - Fixed the Liaison Commander's incoming messages (acks, expiries and `notify_subscribe` messages) being clipped to nothing in the bottom-left panel with Wt 4.13.
 - Fixed a Julia task that subscribed twice to an INTERTHREAD group receiving each message twice per callback, and one full INTERTHREAD subscription stalling every other group ([#485](https://github.com/GobySoft/goby3/issues/485)).
 

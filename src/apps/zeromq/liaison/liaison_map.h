@@ -45,7 +45,8 @@
 #include "goby/zeromq/liaison/liaison_container.h"  // for LiaisonContainer
 #include "goby/zeromq/protobuf/liaison_config.pb.h" // for LiaisonConfig
 
-#include "liaison_map_enc.h"   // for enc::Cell
+#include "liaison_map_action.h" // for MapOutbox
+#include "liaison_map_enc.h"    // for enc::Cell
 #include "liaison_map_store.h" // for MapStore
 
 namespace Wt
@@ -70,7 +71,8 @@ namespace zeromq
 class LiaisonMap : public goby::zeromq::LiaisonContainer
 {
   public:
-    LiaisonMap(const protobuf::LiaisonConfig& cfg, std::shared_ptr<const MapStore> store);
+    LiaisonMap(const protobuf::LiaisonConfig& cfg, std::shared_ptr<const MapStore> store,
+               std::shared_ptr<MapOutbox> outbox);
 
   private:
     using LatLon = std::pair<double, double>;
@@ -128,6 +130,13 @@ class LiaisonMap : public goby::zeromq::LiaisonContainer
 
     void create_map();
     void create_controls(Wt::WContainerWidget* parent);
+    void create_action_buttons(Wt::WContainerWidget* parent);
+    std::string menus_json() const;
+    void handle_menu_action(int action, double lat, double lon, const std::string& name);
+    void request_action(int action, ActionValues values);
+    void send_action(int action, ActionValues values);
+    bool uses_route() const;
+    void change_route(std::optional<std::pair<double, double>> add, bool clear);
     std::string map_size_js() const;
     void create_vehicle_list(Wt::WContainerWidget* parent);
     std::string tile_layers_json() const;
@@ -185,6 +194,8 @@ class LiaisonMap : public goby::zeromq::LiaisonContainer
     Wt::WContainerWidget* map_resize_handle_{nullptr};
     Wt::WPushButton* expand_button_{nullptr};
     Wt::WPushButton* fullscreen_button_{nullptr};
+    Wt::WPushButton* ruler_button_{nullptr};
+    Wt::WText* ruler_text_{nullptr};
     Wt::WLeafletMap* map_{nullptr};
     std::string js_setup_;
     Wt::WTable* vehicle_table_{nullptr};
@@ -215,6 +226,12 @@ class LiaisonMap : public goby::zeromq::LiaisonContainer
 
     Wt::WTimer map_timer_;
     Wt::JSignal<> user_drag_;
+    Wt::JSignal<int, double, double, std::string> menu_action_;
+    const std::shared_ptr<MapOutbox> outbox_;
+    Wt::WText* action_status_{nullptr};
+    // the route built on the map for actions that use $(POINTS): this browser's own
+    std::vector<std::pair<double, double>> route_;
+    Wt::WText* route_status_{nullptr};
 };
 
 } // namespace zeromq

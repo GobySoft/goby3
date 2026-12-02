@@ -7,6 +7,7 @@ add_library(goby_liaison_core SHARED
   liaison_commander.cpp
   liaison_scope.cpp
   liaison_map.cpp
+  liaison_map_action.cpp
   liaison_map_enc.cpp
   liaison_map_feature.cpp
   liaison_map_store.cpp

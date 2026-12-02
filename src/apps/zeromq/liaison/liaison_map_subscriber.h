@@ -35,6 +35,7 @@
 #include "goby/zeromq/application/simple_thread.h"  // for SimpleThread
 #include "goby/zeromq/protobuf/liaison_config.pb.h" // for LiaisonConfig
 
+#include "liaison_map_action.h"
 #include "liaison_map_store.h"
 
 namespace goby
@@ -56,7 +57,8 @@ namespace zeromq
 class MapSubscriber
 {
   public:
-    MapSubscriber(const protobuf::LiaisonConfig& cfg, std::shared_ptr<MapStore> store);
+    MapSubscriber(const protobuf::LiaisonConfig& cfg, std::shared_ptr<MapStore> store,
+                  std::shared_ptr<MapOutbox> outbox);
     ~MapSubscriber();
 
     MapSubscriber(const MapSubscriber&) = delete;
@@ -66,11 +68,13 @@ class MapSubscriber
     class Thread : public goby::zeromq::SimpleThread<protobuf::LiaisonConfig>
     {
       public:
-        Thread(const protobuf::LiaisonConfig& cfg, std::shared_ptr<MapStore> store);
+        Thread(const protobuf::LiaisonConfig& cfg, std::shared_ptr<MapStore> store,
+               std::shared_ptr<MapOutbox> outbox);
         ~Thread() override;
 
       private:
-        void loop() override { store_->trim(); }
+        void loop() override;
+        void publish(const MapOutbox::Request& request);
         void subscribe(const protobuf::ProtobufMapConfig::Source& source);
         void add_feature(const std::string& group,
                          goby::middleware::protobuf::map::Feature feature);
@@ -81,6 +85,9 @@ class MapSubscriber
         // used only by this thread: the conversion is not thread safe
         std::unique_ptr<goby::util::UTMGeodesy> geodesy_;
         std::set<std::string> problem_features_;
+        std::shared_ptr<MapOutbox> outbox_;
+        std::vector<std::unique_ptr<MapAction>> actions_;
+        int loops_{0};
         std::vector<std::shared_ptr<goby::middleware::SerializationSubscriptionRegex>>
             subscriptions_;
     };

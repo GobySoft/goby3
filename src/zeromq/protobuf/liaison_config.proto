@@ -449,6 +449,59 @@ message ProtobufMapConfig
         [(goby.field).description =
              "A local x/y grid on app.geodesy's datum, labelled along its south and west edges"];
 
+    message Action
+    {
+        required string label = 1;
+        enum Where
+        {
+            BUTTON = 1;       // a button above the map
+            MAP_MENU = 2;     // the menu from right-clicking the map
+            ENTITY_MENU = 3;  // the menu from right-clicking a vehicle
+        }
+        optional Where where = 2 [default = BUTTON];
+        message Publish
+        {
+            required string group = 1;
+            required string type = 2
+                [(goby.field).description =
+                     "Protobuf type, loaded with load_shared_library or load_proto_file"];
+            required string value = 3 [
+                (goby.field).description =
+                    "The message in TextFormat. $(TIME) (seconds) and $(PLATFORM) are "
+                    "replaced; in a MAP_MENU action also $(LAT), $(LON) (degrees) and "
+                    "$(XPOS), $(YPOS) (metres on app.geodesy) of the point clicked; in an "
+                    "ENTITY_MENU action $(NAME) and the position of the vehicle clicked. "
+                    "$(POINTS) is the route built on the map, each point written with point"
+            ];
+            optional string point = 4 [
+                (goby.field).description =
+                    "With $(POINTS) in value: each route point, using $(LAT), $(LON), "
+                    "$(XPOS), $(YPOS) and $(INDEX) (from 1), e.g. "
+                    "point { location { lat: $(LAT) lon: $(LON) } } for a "
+                    "goby.middleware.protobuf.Route"
+            ];
+            optional string point_separator = 5 [
+                default = " ",
+                (goby.field).description =
+                    "Between points, e.g. : for x1,y1:x2,y2"
+            ];
+        }
+        repeated Publish publish = 3
+            [(goby.field).description = "Published in order, on the interprocess layer"];
+        optional bool confirm = 4 [
+            default = false,
+            (goby.field).description = "Ask before publishing"
+        ];
+    }
+    repeated Action action = 15 [
+        (goby.field).description =
+            "Buttons and right-click menu entries that publish messages. Each is "
+            "checked when goby_liaison starts; one that cannot make its messages is "
+            "reported and left out. When any uses $(POINTS), the map's menu adds Add to "
+            "route, and Undo point and Clear route buttons edit the route, which each "
+            "browser keeps for itself"
+    ];
+
     repeated Style style = 11 [
         (goby.field).description =
             "Display rules for the vehicles they match (every given name_regex, type "

@@ -7,7 +7,8 @@
     var gobyMap = (window.gobyMap = {});
 
     // opts.tiles: layer specs (see LiaisonMap::tile_layers_json); opts.datum: app.geodesy's origin
-    // as [lat, lon], or null; opts.onDrag: called when the viewer drags the map
+    // as [lat, lon], or null; opts.onDrag: called when the viewer drags the map; opts.menus: the
+    // map's and the vehicles' right-click actions; opts.onAction(i, lat, lon, name): one chosen
     gobyMap.setup = function (m, opts) {
         if (m.gobyReady)
             return;
@@ -19,6 +20,8 @@
         installEllipses(m);
         installFeatures(m);
         installReadout(m, opts.datum);
+        installMenus(m, opts.menus, opts.onAction);
+        installRoute(m);
         installEnc(m);
         // panning programmatically also moves the map, so only a drag means the viewer took over
         m.on('dragstart', opts.onDrag);
@@ -279,6 +282,7 @@
                     });
                 first = false;
             });
+            group.gobyLabel = f.label || key;
             m.gobyFeatures[key] = group.addTo(m);
         };
     }
@@ -329,6 +333,78 @@
             div.style.display = '';
         });
         m.on('mouseout', function () { div.style.display = 'none'; });
+    }
+
+    // Right-click menus of configured actions: the map's (at the point clicked) and a vehicle's
+    // (the marker names it). Where there is no menu the browser keeps its own.
+    function installMenus(m, menus, onAction) {
+        if (!menus || (!menus.map.length && !menus.entity.length && !menus.route))
+            return;
+        // the route's own entry; the server takes action -1 as adding the point to it
+        var mapItems = (menus.route ? [{ i: -1, label: 'Add to route' }] : []).concat(menus.map);
+        var container = m.getContainer(), menu = null;
+        var close = function () {
+            if (menu) {
+                L.DomUtil.remove(menu);
+                menu = null;
+            }
+        };
+        container.addEventListener('contextmenu', function (e) {
+            var vehicle = e.target.closest && e.target.closest('.map-vehicle');
+            var name = vehicle ? vehicle.getAttribute('data-goby-name') || '' : '';
+            var items = name ? menus.entity : mapItems;
+            if (!items.length)
+                return;
+            e.preventDefault();
+            e.stopPropagation();
+            close();
+            var ll = m.mouseEventToLatLng(e), at = m.mouseEventToContainerPoint(e);
+            menu = L.DomUtil.create('div', 'map-menu', container);
+            menu.style.left = at.x + 'px';
+            menu.style.top = at.y + 'px';
+            var title = L.DomUtil.create('div', 'map-menu-title', menu);
+            title.textContent = name || (ll.lat.toFixed(5) + ', ' + ll.lng.toFixed(5));
+            items.forEach(function (item) {
+                var button = L.DomUtil.create('button', 'map-menu-item', menu);
+                button.type = 'button';
+                button.textContent = item.label;
+                button.addEventListener('click', function () {
+                    close();
+                    onAction(item.i, ll.lat, ll.lng, name);
+                });
+            });
+            L.DomEvent.disableClickPropagation(menu);
+            L.DomEvent.disableScrollPropagation(menu);
+            menu.addEventListener('contextmenu', function (ev) { ev.preventDefault(); ev.stopPropagation(); });
+        });
+        m.on('click movestart zoomstart', close);
+        document.addEventListener('keydown', function (e) {
+            if (e.key === 'Escape')
+                close();
+        });
+    }
+
+    // The route built for actions that use $(POINTS): numbered points joined by a dashed line
+    function installRoute(m) {
+        m.gobyRoute = function (points) {
+            if (m.gobyRouteLayer)
+                m.removeLayer(m.gobyRouteLayer);
+            var group = L.layerGroup();
+            if (points.length > 1)
+                group.addLayer(L.polyline(points, {
+                    color: '#7a1fa2', weight: 2, dashArray: '6 4', interactive: false,
+                    className: 'map-route'
+                }));
+            points.forEach(function (ll, i) {
+                group.addLayer(L.circleMarker(ll, {
+                    radius: 5, color: '#fff', weight: 1.5, fillColor: '#7a1fa2', fillOpacity: 1,
+                    interactive: false, className: 'map-route-point'
+                }).bindTooltip(String(i + 1), {
+                    permanent: true, direction: 'right', className: 'map-feature-label'
+                }));
+            });
+            m.gobyRouteLayer = group.addTo(m);
+        };
     }
 
     // A simplified chart: depth areas shaded by their shallow limit, land, contours, soundings
@@ -455,6 +531,246 @@
             });
         };
     }
+
+    // Vincenty's inverse on WGS84: [range, initial bearing from true north]. Leaflet's
+    // spherical distance is a few tenths of a percent out, which shows against the x/y.
+    gobyMap.geodesic = function (a, b) {
+        var r = Math.PI / 180, A = 6378137, f = 1 / 298.257223563, Bm = A * (1 - f);
+        var L0 = (b.lng - a.lng) * r, U1 = Math.atan((1 - f) * Math.tan(a.lat * r));
+        var U2 = Math.atan((1 - f) * Math.tan(b.lat * r));
+        var sU1 = Math.sin(U1), cU1 = Math.cos(U1), sU2 = Math.sin(U2), cU2 = Math.cos(U2);
+        var l = L0, sl, cl, ss, cs, s, sa, c2a, c2m;
+        for (var i = 0; i < 200; ++i) {
+            sl = Math.sin(l);
+            cl = Math.cos(l);
+            ss = Math.sqrt(Math.pow(cU2 * sl, 2) + Math.pow(cU1 * sU2 - sU1 * cU2 * cl, 2));
+            if (ss === 0)
+                return [0, 0];
+            cs = sU1 * sU2 + cU1 * cU2 * cl;
+            s = Math.atan2(ss, cs);
+            sa = cU1 * cU2 * sl / ss;
+            c2a = 1 - sa * sa;
+            c2m = c2a ? cs - 2 * sU1 * sU2 / c2a : 0;
+            var C = f / 16 * c2a * (4 + f * (4 - 3 * c2a)), prev = l;
+            l = L0 + (1 - C) * f * sa * (s + C * ss * (c2m + C * cs * (-1 + 2 * c2m * c2m)));
+            if (Math.abs(l - prev) < 1e-12)
+                break;
+        }
+        // nearly antipodal: Vincenty does not converge, and a sphere is close enough
+        if (i === 200)
+            return [L.CRS.Earth.distance(a, b), 0];
+        var u2 = c2a * (A * A - Bm * Bm) / (Bm * Bm);
+        var k1 = 1 + u2 / 16384 * (4096 + u2 * (-768 + u2 * (320 - 175 * u2)));
+        var k2 = u2 / 1024 * (256 + u2 * (-128 + u2 * (74 - 47 * u2)));
+        var ds = k2 * ss * (c2m + k2 / 4 * (cs * (-1 + 2 * c2m * c2m) -
+            k2 / 6 * c2m * (-3 + 4 * ss * ss) * (-3 + 4 * c2m * c2m)));
+        var az = Math.atan2(cU2 * sl, cU1 * sU2 - sU1 * cU2 * cl) / r;
+        return [Bm * k1 * (s - ds), (az + 360) % 360];
+    };
+
+    // Range and bearing between two ends, each a point, a vehicle (followed as it moves) or a
+    // feature (its nearest point to the other end, e.g. the edge of an op box). Kept in the
+    // browser, so measuring costs no round trip. o: the button and text elements, and map(),
+    // which returns the Leaflet map (set up) or null.
+    gobyMap.ruler = function (o) {
+        var B = o.button, T = o.text, on = false, m = null, ends = [], drawn = null, timer = null;
+        var tolerance = 6, zoom = 20;
+
+        var vehicleMarker = function (name) {
+            var found = null;
+            m.eachLayer(function (l) {
+                var el = !found && l.getLatLng && l.getElement && l.getElement();
+                var v = el && el.querySelector('.map-vehicle');
+                if (v && v.getAttribute('data-goby-name') === name)
+                    found = l;
+            });
+            return found;
+        };
+        // each feature's lines and points, projected at a fixed zoom so the result does not
+        // depend on the view
+        var geometry = function (group) {
+            var segments = [], points = [];
+            group.eachLayer(function (l) {
+                if (l instanceof L.Polyline) {
+                    var closed = l instanceof L.Polygon, rings = l.getLatLngs();
+                    if (!rings.length || !Array.isArray(rings[0]))
+                        rings = [rings];
+                    rings.forEach(function (ring) {
+                        if (Array.isArray(ring[0]))
+                            ring = ring[0];
+                        var p = ring.map(function (ll) { return m.project(ll, zoom); });
+                        for (var i = 1; i < p.length; ++i)
+                            segments.push([p[i - 1], p[i]]);
+                        if (closed && p.length > 2)
+                            segments.push([p[p.length - 1], p[0]]);
+                        if (p.length === 1)
+                            points.push(p[0]);
+                    });
+                } else if (l.getLatLng) {
+                    points.push(m.project(l.getLatLng(), zoom));
+                }
+            });
+            return { segments: segments, points: points };
+        };
+        var nearest = function (g, to) {
+            var best = null, d = Infinity;
+            var consider = function (p) {
+                var dp = p.distanceTo(to);
+                if (dp < d) {
+                    d = dp;
+                    best = p;
+                }
+            };
+            g.segments.forEach(function (s) { consider(L.LineUtil.closestPointOnSegment(to, s[0], s[1])); });
+            g.points.forEach(consider);
+            return best;
+        };
+        // the feature under a click, within a few pixels of one of its lines or points
+        var featureAt = function (ll) {
+            var at = m.project(ll, zoom), scale = Math.pow(2, zoom - m.getZoom()), hit = null, d = tolerance * scale;
+            Object.keys(m.gobyFeatures || {}).forEach(function (key) {
+                var p = nearest(geometry(m.gobyFeatures[key]), at);
+                if (p && p.distanceTo(at) <= d) {
+                    d = p.distanceTo(at);
+                    hit = key;
+                }
+            });
+            return hit;
+        };
+
+        var position = function (end, other) {
+            if (end.kind === 'vehicle') {
+                var marker = vehicleMarker(end.name);
+                if (marker)
+                    end.ll = marker.getLatLng();
+            } else if (end.kind === 'feature' && m.gobyFeatures[end.key]) {
+                var to = other ? (other.kind === 'feature' ? other.clicked : position(other)) : end.clicked;
+                if (!to)
+                    return end.ll;
+                var p = nearest(geometry(m.gobyFeatures[end.key]), m.project(to, zoom));
+                if (p)
+                    end.ll = m.unproject(p, zoom);
+            }
+            return end.ll;
+        };
+        var name = function (end) {
+            if (end.kind === 'vehicle')
+                return end.name;
+            if (end.kind === 'feature')
+                return (m.gobyFeatures[end.key] && m.gobyFeatures[end.key].gobyLabel) || end.key;
+            return end.ll.lat.toFixed(5) + ', ' + end.ll.lng.toFixed(5);
+        };
+        var metres = function (d) { return d < 1000 ? d.toFixed(1) + ' m' : (d / 1000).toFixed(3) + ' km'; };
+
+        var draw = function () {
+            if (drawn) {
+                m.removeLayer(drawn);
+                drawn = null;
+            }
+            if (!on) {
+                T.textContent = '';
+                return;
+            }
+            if (!ends.length) {
+                T.textContent = 'Click a point, a vehicle or a feature';
+                return;
+            }
+            var a = position(ends[0], ends[1]), b = ends[1] ? position(ends[1], ends[0]) : null;
+            if (!a || (ends[1] && !b))
+                return;
+            drawn = L.layerGroup();
+            [a, b].forEach(function (ll) {
+                if (ll)
+                    drawn.addLayer(L.circleMarker(ll, {
+                        radius: 4, color: '#fff', weight: 1.5, fillColor: '#222', fillOpacity: 1,
+                        interactive: false, className: 'map-ruler-end'
+                    }));
+            });
+            if (!b) {
+                T.textContent = 'From ' + name(ends[0]) + ': click the other end';
+                drawn.addTo(m);
+                return;
+            }
+            var g = gobyMap.geodesic(a, b), range = g[0], deg = g[1];
+            var summary = metres(range) + ', ' + ('00' + deg.toFixed(1)).slice(-5) + '°';
+            drawn.addLayer(L.polyline([a, b], {
+                color: '#222', weight: 2, dashArray: '4 4', interactive: false, className: 'map-ruler-line'
+            }).bindTooltip(summary, { permanent: true, direction: 'center', className: 'map-ruler-label' }));
+            drawn.addTo(m);
+            var text = name(ends[0]) + ' → ' + name(ends[1]) + ': ' + metres(range) + ' at ' +
+                deg.toFixed(1) + '° true';
+            var xa = m.gobyLocalXY(a.lat, a.lng), xb = m.gobyLocalXY(b.lat, b.lng);
+            if (xa)
+                text += ' (Δx ' + (xb[0] - xa[0]).toFixed(1) + ' m, Δy ' +
+                    (xb[1] - xa[1]).toFixed(1) + ' m)';
+            T.textContent = text;
+        };
+
+        var add = function (end) {
+            if (ends.length === 2)
+                ends = [];
+            ends.push(end);
+            draw();
+        };
+        var clickVehicle = function (e) {
+            var v = on && e.target.closest && e.target.closest('.map-vehicle');
+            if (!v)
+                return;
+            e.stopPropagation();
+            add({ kind: 'vehicle', name: v.getAttribute('data-goby-name') || '', ll: null });
+        };
+        var clickMap = function (e) {
+            var t = e.originalEvent && e.originalEvent.target;
+            if (!on || (t && t.closest && t.closest('.map-vehicle')))
+                return;
+            var key = featureAt(e.latlng);
+            add(key ? { kind: 'feature', key: key, clicked: e.latlng, ll: e.latlng }
+                : { kind: 'point', ll: e.latlng });
+        };
+        var attach = function () {
+            var current = o.map();
+            if (current === m)
+                return !!m;
+            if (m) {
+                m.off('click', clickMap);
+                m.getContainer().removeEventListener('click', clickVehicle, true);
+            }
+            m = current;
+            ends = [];
+            drawn = null;
+            if (!m)
+                return false;
+            m.on('click', clickMap);
+            m.getContainer().addEventListener('click', clickVehicle, true);
+            return true;
+        };
+        var set = function (value) {
+            on = value && attach();
+            if (!on)
+                ends = [];
+            B.classList.toggle('map-ruler-on', on);
+            B.setAttribute('aria-pressed', on ? 'true' : 'false');
+            if (m)
+                m.getContainer().classList.toggle('map-ruler-active', on);
+            clearInterval(timer);
+            // vehicles move without telling the ruler, so it follows them on a timer
+            timer = on ? setInterval(function () {
+                if (ends.some(function (e) { return e.kind !== 'point'; }))
+                    draw();
+            }, 500) : null;
+            if (m)
+                draw();
+        };
+
+        B.setAttribute('aria-pressed', 'false');
+        B.addEventListener('click', function () { set(!on); });
+        document.addEventListener('keydown', function (e) {
+            if (e.key === 'Escape' && on && ends.length) {
+                ends = [];
+                draw();
+            }
+        });
+    };
 
     // The map's height is kept by the browser, so dragging and resizing need no round trip.
     // Expanded and full screen fit the map below the controls; the handle sets the height

@@ -374,6 +374,8 @@ int main(int /*argc*/, char* argv[])
     cfg.set_manager_timeout_seconds(5);
 #elif defined(test_for_udpm)
     goby::udpm::protobuf::InterProcessPortalConfig cfg;
+    // off the default port, so other udpm tests run in parallel don't fill this test's socket buffers
+    cfg.set_multicast_port(11150);
 #elif defined(test_for_zenoh)
     goby::zenoh::protobuf::InterProcessPortalConfig cfg;
     cfg.set_platform("test3");

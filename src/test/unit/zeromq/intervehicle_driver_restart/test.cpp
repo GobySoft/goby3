@@ -290,6 +290,8 @@ int main(int argc, char* argv[])
         driver.set_tcp_port(modem.port());
         auto& iridium = *driver.MutableExtension(goby::acomms::iridium::protobuf::config);
         iridium.set_start_timeout(2);
+        // Step 3 waits for the +CSQ retries to run out, so shorten them from the default 15 s
+        iridium.set_csq_timeout(3);
         iridium.set_sbd_session_jitter(0);
 
         auto& mac = *link.mutable_mac();
@@ -372,8 +374,8 @@ int main(int argc, char* argv[])
         const int connections_after_start = modem.connections;
 
         modem.answering = false;
-        // +CSQ: 15 s timeout x (1 + 3 retries) before the state machine resets
-        wait_for_report(intervehicle, iridium_modem_id, ModemDriverStatus::MODEM_NOT_RESPONDING, 90,
+        // +CSQ: 3 s timeout x (1 + 3 retries) before the state machine resets
+        wait_for_report(intervehicle, iridium_modem_id, ModemDriverStatus::MODEM_NOT_RESPONDING, 45,
                         "Step 3");
         if (modem.connections != connections_after_start)
         {
