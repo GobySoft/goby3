@@ -37,6 +37,7 @@
 #include <chrono>
 #include <cstring>
 #include <deque>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -177,6 +178,8 @@ class InterProcessPortalImplementation
 
         io_.socket.open(listen_endpoint.protocol());
         io_.socket.set_option(boost::asio::ip::udp::socket::reuse_address(true));
+        if (cfg_.receive_buffer_bytes() > 0)
+            _set_receive_buffer_size();
         io_.socket.bind(listen_endpoint);
         io_.socket.set_option(boost::asio::ip::multicast::join_group(multicast_address));
 
@@ -184,6 +187,31 @@ class InterProcessPortalImplementation
         // operation is already queued when io_.ctx.run() is called.
         _start_async_receive();
         io_thread_ = std::thread([this]() { io_.ctx.run(); });
+    }
+
+    void _set_receive_buffer_size()
+    {
+        const int requested = static_cast<int>(
+            std::min<std::uint32_t>(cfg_.receive_buffer_bytes(), std::numeric_limits<int>::max()));
+
+        boost::system::error_code ec;
+        io_.socket.set_option(boost::asio::socket_base::receive_buffer_size(requested), ec);
+        boost::asio::socket_base::receive_buffer_size actual;
+        if (!ec)
+            io_.socket.get_option(actual, ec);
+        if (ec)
+        {
+            goby::glog.is_warn() && goby::glog << "UDPM: Failed to set receive buffer to "
+                                               << requested << "B: " << ec.message() << std::endl;
+            return;
+        }
+
+        // Only warn when the size was set explicitly: a stock kernel caps the default
+        if (actual.value() < requested &&
+            (cfg_.has_receive_buffer_bytes() ? goby::glog.is_warn() : goby::glog.is_verbose()))
+            goby::glog << "UDPM: Receive buffer is " << actual.value() << "B, less than the "
+                       << requested << "B requested; raise net.core.rmem_max to allow more"
+                       << std::endl;
     }
 
     // -----------------------------------------------------------------------

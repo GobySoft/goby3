@@ -22,6 +22,7 @@ Key configuration fields:
 | `multicast_port` | `11144` | UDP port for all multicast traffic |
 | `udp_payload_bytes` | `1472` | Max UDP payload per packet (MTU 1500 − 28 bytes IP/UDP headers). Messages greater than this packet size will be automatically packetized as needed. |
 | `max_send_rate_bytes_per_second` | `0` (unlimited) | Maximum transmit rate in bytes per second. Set to `0` to disable rate limiting. For example, set to `12500000` to limit to 100 Mbps. |
+| `receive_buffer_bytes` | `1048576` | Requested socket receive buffer (`SO_RCVBUF`). Set to `0` to use the OS default. See Receive Buffer below. |
 | `client_name` | (app name) | Unique name for this portal instance |
 
 ## Wire Protocol
@@ -95,6 +96,18 @@ max_send_rate_bytes_per_second: 12500000  # 100 Mbps = 100,000,000 bits/sec / 8 
 ```
 
 When no rate limit is set (the default, `max_send_rate_bytes_per_second = 0`), packets are sent as fast as the UDP socket allows with no queuing overhead.
+
+## Receive Buffer
+
+The packets of a large message arrive back to back, and the kernel queues them in the socket's receive buffer until the portal reads them. If that buffer fills, the kernel drops the remaining packets, and a message missing any packet is never delivered. On loopback each 1472-byte packet uses about 3 KB of the buffer, so a 100 KB message needs about 240 KB: more than the 208 KB Linux default (`net.core.rmem_default`).
+
+The portal therefore requests `receive_buffer_bytes` (default 1 MiB). Linux caps the request at `net.core.rmem_max` and then doubles it for bookkeeping overhead, so a stock kernel (`rmem_max` = 212992) gives 416 KB; to allow a larger buffer, raise the limit, for example:
+
+```
+sudo sysctl -w net.core.rmem_max=4194304
+```
+
+Drops are counted in `RcvbufErrors` in `/proc/net/snmp` (or `netstat -su`). For bursts larger than the buffer, use `max_send_rate_bytes_per_second` on the publisher.
 
 ## No Hold State
 

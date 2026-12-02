@@ -2,6 +2,10 @@
 
 ## Version 3.8.0
 
+### Middleware
+
+- The UDPM portal requests a 1 MiB socket receive buffer, so a receiver that falls briefly behind no longer drops packets of a large message (or the messages after it); `receive_buffer_bytes` sets the size (0 for the OS default), up to Linux's `net.core.rmem_max` ([#508](https://github.com/GobySoft/goby3/pull/508)).
+
 ### Language bindings
 
 - Julia INTERTHREAD subscriptions each have a bounded queue: `Goby.subscribe(...; capacity, overflow)` with overflow `:block` (default), `:drop_oldest`, `:drop_newest` or `:error`. A full queue holds up only its own group's publishers, and `Goby.interthread_stats()` reports drops ([#485](https://github.com/GobySoft/goby3/issues/485)).
