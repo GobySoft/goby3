@@ -53,39 +53,39 @@ environment-template-resolute: &environment-template-resolute
 ## Pre-declare Docker containers
 
 docker-base-bookworm: &docker-base-bookworm
-  - image: gobysoft/goby3-debian-build-base:12.1
+  - image: gobysoft/goby3-debian-build-base:12.2
 docker-arm64-bookworm: &docker-arm64-bookworm
-  - image: gobysoft/goby3-debian-build-arm64:12.1
+  - image: gobysoft/goby3-debian-build-arm64:12.2
 docker-armhf-bookworm: &docker-armhf-bookworm
-  - image: gobysoft/goby3-debian-build-armhf:12.1
+  - image: gobysoft/goby3-debian-build-armhf:12.2
 
 docker-base-trixie: &docker-base-trixie
-  - image: gobysoft/goby3-debian-build-base:13.1
+  - image: gobysoft/goby3-debian-build-base:13.2
 docker-arm64-trixie: &docker-arm64-trixie
-  - image: gobysoft/goby3-debian-build-arm64:13.1
+  - image: gobysoft/goby3-debian-build-arm64:13.2
 docker-armhf-trixie: &docker-armhf-trixie
-  - image: gobysoft/goby3-debian-build-armhf:13.1
+  - image: gobysoft/goby3-debian-build-armhf:13.2
     
 docker-base-jammy: &docker-base-jammy
-  - image: gobysoft/goby3-ubuntu-build-base:22.04.1
+  - image: gobysoft/goby3-ubuntu-build-base:22.04.2
 docker-arm64-jammy: &docker-arm64-jammy
-  - image: gobysoft/goby3-ubuntu-build-arm64:22.04.1
+  - image: gobysoft/goby3-ubuntu-build-arm64:22.04.2
 docker-armhf-jammy: &docker-armhf-jammy
-  - image: gobysoft/goby3-ubuntu-build-armhf:22.04.1
+  - image: gobysoft/goby3-ubuntu-build-armhf:22.04.2
 
 docker-base-noble: &docker-base-noble
-  - image: gobysoft/goby3-ubuntu-build-base:24.04.2
+  - image: gobysoft/goby3-ubuntu-build-base:24.04.3
 docker-arm64-noble: &docker-arm64-noble
-  - image: gobysoft/goby3-ubuntu-build-arm64:24.04.2
+  - image: gobysoft/goby3-ubuntu-build-arm64:24.04.3
 docker-armhf-noble: &docker-armhf-noble
-  - image: gobysoft/goby3-ubuntu-build-armhf:24.04.2
+  - image: gobysoft/goby3-ubuntu-build-armhf:24.04.3
 
 docker-base-resolute: &docker-base-resolute
-  - image: gobysoft/goby3-ubuntu-build-base:26.04.1
+  - image: gobysoft/goby3-ubuntu-build-base:26.04.2
 docker-arm64-resolute: &docker-arm64-resolute
-  - image: gobysoft/goby3-ubuntu-build-arm64:26.04.1
+  - image: gobysoft/goby3-ubuntu-build-arm64:26.04.2
 docker-armhf-resolute: &docker-armhf-resolute
-  - image: gobysoft/goby3-ubuntu-build-armhf:26.04.1
+  - image: gobysoft/goby3-ubuntu-build-armhf:26.04.2
     
 ## Pre-declare job templates
 job-template-amd64: &job-template-amd64
@@ -95,24 +95,15 @@ job-template-amd64: &job-template-amd64
     - checkout
     - run: &run-add-continuous-packages
         name: Add continuous build package sources.list (if not a tagged release)
-        # TODO: Remove check for gobysoft.gpg once all Docker containers move off apt-key (resolute/trixie and newer)
         command: |
           [ -z "${CIRCLE_TAG}" ] &&
-          (if [ -f /etc/apt/keyrings/gobysoft.gpg ]; then
-          echo "deb [signed-by=/etc/apt/keyrings/gobysoft.gpg] http://packages.gobysoft.org/ubuntu/continuous/ ${DISTRO_RELEASE_CODENAME}/"
-          else
-          echo "deb http://packages.gobysoft.org/ubuntu/continuous/ ${DISTRO_RELEASE_CODENAME}/"
-          fi >> /etc/apt/sources.list.d/gobysoft_continuous.list) || true
+          echo "deb [signed-by=/etc/apt/keyrings/gobysoft.gpg] http://packages.gobysoft.org/ubuntu/continuous/ ${DISTRO_RELEASE_CODENAME}/" >> /etc/apt/sources.list.d/gobysoft_continuous.list ||
+          true
     - run: &run-update-apt
         name: Update apt packages
-        # TODO: Remove libdccl5-dev from this command once all Docker containers are updated to include it
         command: |
           apt-get update
           apt-get dist-upgrade -y
-          apt-get install libdccl5-dev:${TARGET_ARCH} libdccl5:${TARGET_ARCH} dccl5-compiler -y || true
-    - run: &run-install-ccache
-        name: Install ccache
-        command: apt-get install -y ccache
     - restore_cache: &restore-ccache
         keys:
           - ccache-v2-{{ .Environment.CIRCLE_JOB }}-{{ .Branch }}-
@@ -140,23 +131,11 @@ job-template-deb-amd64: &job-template-deb-amd64
   <<: *job-template-amd64
   steps:
     - run: *run-add-continuous-packages
-    - run: &run-add-zenoh-packages
-        name: Add the Eclipse Zenoh package repository
-        # Eclipse publishes Zenoh rather than the distributions or packages.gobysoft.org. The
-        # cross builds resolve libzenohc-dev for their host architecture from here too, so this
-        # step belongs to the template both they and the native builds share.
-        # Flat repository: one set of packages for every release, so no codename component.
-        command: |
-          apt-get update && apt-get -y install curl gnupg &&
-          install -d -m 0755 /etc/apt/keyrings &&
-          curl -fsSL https://download.eclipse.org/zenoh/debian-repo/zenoh-public-key | gpg --dearmor -o /etc/apt/keyrings/zenoh.gpg &&
-          echo "deb [signed-by=/etc/apt/keyrings/zenoh.gpg] https://download.eclipse.org/zenoh/debian-repo/ /" > /etc/apt/sources.list.d/eclipse_zenoh.list
     - run: *run-update-apt
     # releases compile clean; continuous builds reuse the objects of the one before
     - unless:
         condition: << pipeline.git.tag >>
         steps:
-          - run: *run-install-ccache
           - restore_cache: *restore-ccache
     - run: &run-import-gpg
         name: Import GPG key
@@ -184,7 +163,7 @@ job-template-deb-amd64: &job-template-deb-amd64
           sed -i "s/DISTRORELEASEVERSION/${DISTRO_RELEASE_VERSION}/;s/DISTRORELEASECODENAME/${DISTRO_RELEASE_CODENAME}/" ${CIRCLE_WORKING_DIRECTORY}/debian/changelog
     - run: &run-install-build-deps
         name: Install build dependencies the image does not already have
-        # TODO: Remove once the Docker images are rebuilt and have the new (Python) dependencies.
+        # goby-debian can gain a dependency between image rebuilds
         command: |
           mkdir -p /root/build-deps && cd /root/build-deps &&
           apt-get update &&
@@ -835,7 +814,6 @@ jobs:
       - checkout
       - run: *run-add-continuous-packages
       - run: *run-update-apt
-      - run: *run-install-ccache
       - restore_cache: *restore-ccache
       - run:
           name: Build with AddressSanitizer (and LeakSanitizer)
@@ -875,7 +853,7 @@ jobs:
               -e CCACHE_DIR="/root/.ccache" \
               -e CCACHE_MAXSIZE="3G" \
               -e CCACHE_COMPILERCHECK="content" \
-              gobysoft/goby3-ubuntu-build-base:26.04.1 \
+              gobysoft/goby3-ubuntu-build-base:26.04.2 \
               sleep infinity
             # Fix git "dubious ownership" (host checkout owned by circleci, container runs as root)
             docker exec tsan-build git config --global --add safe.directory /root/goby3
@@ -887,7 +865,7 @@ jobs:
             true
       - run:
           name: Update apt packages in container
-          command: docker exec tsan-build bash -c "apt-get update && apt-get dist-upgrade -y && apt-get install -y ccache"
+          command: docker exec tsan-build bash -c "apt-get update && apt-get dist-upgrade -y"
       - run:
           name: Build with ThreadSanitizer
           command: docker exec tsan-build bash -c "mkdir -p /root/goby3/build && cd /root/goby3/build && cmake -DSANITIZE_THREAD=ON -Denable_testing=ON -Denable_llvm=OFF -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache .. && cmake --build . -- -j${SANITIZER_NUM_JOBS}"
