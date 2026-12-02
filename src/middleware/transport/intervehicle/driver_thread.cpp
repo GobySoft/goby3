@@ -568,8 +568,8 @@ template <typename ImplementationTag>
 void goby::middleware::intervehicle::ModemDriverThread<ImplementationTag>::_forward_subscription(
     intervehicle::protobuf::Subscription subscription)
 {
-    if (subscription.has_metadata())
-        detail::DCCLSerializerParserHelperBase::load_metadata(subscription.metadata());
+    _request_subscription_metadata(subscription);
+    subscription.clear_metadata();
 
     if (subscription.intervehicle().broadcast())
         subscription.mutable_header()->set_src(_broadcast_id());
@@ -623,6 +623,10 @@ void goby::middleware::intervehicle::ModemDriverThread<ImplementationTag>::_forw
                                     q.subscription.group() == subscription.group() &&
                                     q.subscription.intervehicle() == subscription.intervehicle();
                          });
+        // already queued, e.g. resent with the metadata we requested
+        if (equivalent_it != queued.end() && equivalent_it->data == *subscription_publication)
+            continue;
+
         if (equivalent_it != queued.end())
         {
             auto erased = buffer_.erase_if(dest, buffer_id, [&](const auto& v)
@@ -652,6 +656,45 @@ void goby::middleware::intervehicle::ModemDriverThread<ImplementationTag>::_forw
         for (const auto& value : exceeded)
             _expire_value(now, value, intervehicle::protobuf::ExpireData::EXPIRED_BUFFER_OVERFLOW);
     }
+}
+
+template <typename ImplementationTag>
+void goby::middleware::intervehicle::ModemDriverThread<ImplementationTag>::
+    _request_subscription_metadata(const intervehicle::protobuf::Subscription& subscription)
+{
+    // forwarding the subscription only needs its DCCL id, but decoding the data it brings in
+    // needs the type loaded
+    if (subscription.has_metadata())
+        detail::DCCLSerializerParserHelperBase::load_metadata(subscription.metadata());
+
+    bool loaded = detail::DCCLSerializerParserHelperBase::loaded(subscription.dccl_id());
+    if (loaded && !subscription.has_metadata())
+        return;
+
+    middleware::protobuf::SerializerMetadataRequest meta_request;
+    auto& key = *meta_request.mutable_key();
+    key.set_marshalling_scheme(MarshallingScheme::DCCL);
+    // empty, so that forwarders that predate subscription_dccl_id don't apply it to publications
+    key.set_type("");
+    key.set_group(std::to_string(subscription.group()));
+    key.set_group_numeric(subscription.group());
+    meta_request.set_subscription_dccl_id(subscription.dccl_id());
+    meta_request.set_request(
+        loaded ? middleware::protobuf::SerializerMetadataRequest::METADATA_EXCLUDE
+               : middleware::protobuf::SerializerMetadataRequest::METADATA_INCLUDE);
+
+    if (loaded)
+        glog.is_debug3() &&
+            glog << group(glog_group_)
+                 << "No need for more DCCL metadata on subscriptions. Sending request: "
+                 << meta_request.ShortDebugString() << std::endl;
+    else
+        glog.is_verbose() &&
+            glog << group(glog_group_) << "Missing DCCL metadata for subscription to DCCL id "
+                 << subscription.dccl_id()
+                 << ". Sending request: " << meta_request.ShortDebugString() << std::endl;
+
+    interprocess_->template publish<groups::metadata_request>(meta_request);
 }
 
 template <typename ImplementationTag>
