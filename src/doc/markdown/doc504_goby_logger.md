@@ -25,6 +25,23 @@ This section covers some of the important `goby_logger` configuration settings:
 - `type_regex`: C++ regex for which `types` to include in the log (e.g., for PROTOBUF this would be the message name). Defaults to `".*"` (all types).
 - `group_regex`: C++ regex for which Goby `groups` to include in the log. Defaults to `".*"` (all groups).
 - `load_shared_library`: Path to shared library that contains Protobuf messages. If all Protobuf messages are known to `goby_logger` at runtime then they are embedded in the log. This is highly recommended to do as this means that tools like `goby log convert` can run correctly even without the original .proto messages used at the time of logging, avoiding the situation where older logs cannot easily be converted if the original messages are not available.
+- `flush_interval`: Flush the log to disk at least this often (seconds). By default the log is only flushed when the write buffer fills or the file is closed.
+- `status_interval`: How often to publish `LoggerStatus` (seconds, default 10; see below).
+
+### Secondary logs
+
+Besides this primary log, `goby_logger` can write any number of secondary logs at the same time, each with its own `type_regex` and `group_regex`, for example a small log of a few key messages next to the full log:
+
+```
+secondary_log {
+  name: "nav"
+  group_regex: "nav::.*"
+  # log_dir: defaults to the primary log_dir
+  # flush_interval, log_at_startup: as for the primary log
+}
+```
+
+A secondary log is written to `{platform-name}_{date-time}_{name}.goby` (with a `{platform-name}_{name}_latest.goby` symlink, unless `omit { latest_symlink: true }`). Each message is written to every log whose regexes match it. Logs opened at the same time (at startup or by one `LoggerRequest`) share the same `{date-time}`.
 
 ### goby_logger subscriptions
 
@@ -48,6 +65,7 @@ message LoggerRequest {
   }
   required .goby.middleware.protobuf.LoggerRequest.State requested_state = 1;
   optional bool close_log = 2 [default = false];
+  repeated string log = 3;
 }
 ```
 
@@ -55,6 +73,26 @@ For example I can stop logging using:
 
 ```
 goby zeromq publish goby::logger::request goby.middleware.protobuf.LoggerRequest 'requested_state: STOP_LOGGING'
+```
+
+A request acts on every log unless `log` names the ones to act on: `"primary"` for the primary log, or a secondary log's `name`. For example, to rotate only the "nav" log:
+
+```
+goby zeromq publish goby::logger::request goby.middleware.protobuf.LoggerRequest 'requested_state: ROTATE_LOG log: "nav"'
+```
+
+### goby_logger publications
+
+`goby_logger` publishes the state of each of its logs (whether it is logging, the current file, and the bytes and entries written to it) whenever it changes, and every `status_interval` seconds:
+
+```
+- group: goby::logger::status
+  scheme: PROTOBUF
+  type: goby::middleware::protobuf::LoggerStatus
+```
+
+```
+goby zeromq subscribe goby::logger::status
 ```
 
 For use in C++ applications, the groups are defined in:
