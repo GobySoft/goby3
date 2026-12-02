@@ -56,11 +56,17 @@ goby::moos::TranslatorBase::TranslatorBase(const GobyMOOSGatewayConfig& config) 
         SetMOOSTimeWarp(config.app().simulation().time().warp_factor());
 
     moos_.comms().SetOnConnectCallBack(TranslatorOnConnectCallBack, this);
-
-    moos_.comms().Run(cfg_.moos().server(), cfg_.moos().port(), translator_name());
 }
 
-void goby::moos::TranslatorBase::loop() { moos_.loop(); }
+void goby::moos::TranslatorBase::loop()
+{
+    // connect here rather than in the constructor: on_connect() runs on the MOOS client's thread
+    // and reads the triggers, which a subclass's constructor is still adding until it returns
+    if (!moos_.comms().IsRunning())
+        moos_.comms().Run(cfg_.moos().server(), cfg_.moos().port(), translator_name());
+
+    moos_.loop();
+}
 
 bool goby::moos::TranslatorOnConnectCallBack(void* translator)
 {
