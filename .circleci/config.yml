@@ -120,7 +120,7 @@ job-template-amd64: &job-template-amd64
     - run: &run-build
         name: Build
         # no build type: with debug info one build is too large to cache cheaply, and asserts stay on without it
-        command: mkdir -p build && cd build && cmake -Denable_testing=ON -Dbuild_doc=ON -Dbuild_doc_pdf=OFF -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache .. && cmake --build . -- -j4
+        command: mkdir -p build && cd build && cmake -Denable_testing=ON -Dbuild_doc=${BUILD_DOC:-ON} -Dbuild_doc_pdf=OFF -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache .. && cmake --build . -- -j4
     - run: &run-ccache-finish
         name: Show ccache statistics and trim the cache
         command: .circleci/ccache-finish.sh
@@ -501,6 +501,9 @@ jobs:
       <<: *environment-template-common
       <<: *environment-template-ccache
       <<: *environment-template-jammy
+      # the docs (Doxygen and the interface diagrams) are built by amd64-resolute-build, and
+      # ccache can't speed them up
+      BUILD_DOC: "OFF"
 
   amd64-resolute-build:
     <<: *job-template-amd64
