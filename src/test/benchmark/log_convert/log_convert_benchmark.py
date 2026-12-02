@@ -73,11 +73,12 @@ def shim_dir():
 
 def tool_env(goby, shim=False):
     # `goby log convert` runs `goby_log_tool` from PATH, so put the matching one first
+    # each directory is given twice: Boost.Process 1.74 (Ubuntu 22.04) never matches the first PATH entry
     env = dict(os.environ)
     goby_dir = os.path.dirname(os.path.abspath(goby))
-    env["PATH"] = goby_dir + os.pathsep + env.get("PATH", "")
+    env["PATH"] = os.pathsep.join([goby_dir, goby_dir, env.get("PATH", "")])
     if shim:
-        env["PATH"] = shim_dir() + os.pathsep + env["PATH"]
+        env["PATH"] = os.pathsep.join([shim_dir(), shim_dir(), env["PATH"]])
         env["GOBY_BENCHMARK_LOG_TOOL"] = os.path.join(goby_dir, "goby_log_tool")
     return env
 
