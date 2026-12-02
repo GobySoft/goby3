@@ -130,6 +130,7 @@ class LogTool : public goby::middleware::Application<protobuf::LogConvertToolCon
 #endif
         rules_.reset();
         conditions_.reset();
+        plugins_.clear();
 
         dccl::DynamicProtobufManager::protobuf_shutdown();
         for (void* handle : dl_handles_) dlclose(handle);
@@ -157,6 +158,15 @@ class LogTool : public goby::middleware::Application<protobuf::LogConvertToolCon
         }
     }
     bool check_regexes(const goby::middleware::log::LogEntry& log_entry);
+    void write_json(const goby::middleware::log::LogEntry& log_entry, nlohmann::json& j)
+    {
+        j["_scheme_"] = log_entry.scheme();
+        j["_utime_"] = goby::time::convert<goby::time::MicroTime>(log_entry.timestamp()).value();
+        j["_strtime_"] = time_str(log_entry.timestamp());
+        j["_group_"] = log_entry.group();
+        j["_type_"] = log_entry.type();
+        f_out_ << j.dump() << '\n';
+    }
     bool match_regexes(const goby::middleware::log::LogEntry& log_entry);
     void create_rules();
 
@@ -354,14 +364,14 @@ goby::apps::middleware::LogTool::LogTool()
                     case protobuf::LogConvertToolConfig::JSON:
                     {
                         std::shared_ptr<nlohmann::json> j = plugin->second->json_message(log_entry);
-                        (*j)["_scheme_"] = log_entry.scheme();
-                        (*j)["_utime_"] =
-                            goby::time::convert<goby::time::MicroTime>(log_entry.timestamp())
-                                .value();
-                        (*j)["_strtime_"] = time_str(log_entry.timestamp());
-                        (*j)["_group_"] = log_entry.group();
-                        (*j)["_type_"] = log_entry.type();
-                        f_out_ << j->dump() << '\n';
+                        if (j->is_array())
+                        {
+                            for (auto& m : *j) write_json(log_entry, m);
+                        }
+                        else
+                        {
+                            write_json(log_entry, *j);
+                        }
                         break;
                     }
                     case protobuf::LogConvertToolConfig::GOBY: break;
@@ -389,15 +399,9 @@ goby::apps::middleware::LogTool::LogTool()
                     case protobuf::LogConvertToolConfig::GOBY: break;
 
                     case protobuf::LogConvertToolConfig::JSON:
-                        auto j = std::make_shared<nlohmann::json>();
-                        (*j)["_scheme_"] = log_entry.scheme();
-                        (*j)["_utime_"] =
-                            goby::time::convert<goby::time::MicroTime>(log_entry.timestamp())
-                                .value();
-                        (*j)["_strtime_"] = time_str(log_entry.timestamp());
-                        (*j)["_group_"] = log_entry.group();
-                        (*j)["_type_"] = log_entry.type();
-                        (*j)["_error_"] = "Could not parse message";
+                        nlohmann::json j;
+                        j["_error_"] = std::string("Could not parse message: ") + e.what();
+                        write_json(log_entry, j);
                         break;
                 }
             }

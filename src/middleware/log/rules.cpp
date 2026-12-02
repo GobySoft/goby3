@@ -289,9 +289,10 @@ bool goby::middleware::log::LogConditions::update(const std::vector<int>& condit
             opts.preserve_proto_field_names = true;
             for (const auto& pb : pbs)
             {
-                std::string jstr;
-                google::protobuf::util::MessageToJsonString(*pb, &jstr, opts);
-                msgs.push_back(nlohmann::json::parse(jstr));
+                msgs.push_back(
+                    nlohmann::json::parse(entry.scheme() == MarshallingScheme::DCCL
+                                              ? decoders_->dccl.message_to_json(*pb, opts)
+                                              : decoders_->protobuf.message_to_json(*pb, opts)));
             }
         }
     }

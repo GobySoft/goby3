@@ -587,6 +587,64 @@ void test_failed_conversion()
     check_same(read_raw(dir / "one_subset.goby"), read_raw(dir / "full.goby"));
 }
 
+// JSON keeps going past a message missing required fields, a message that does not parse, and an
+// entry holding two DCCL messages, writing one line for each
+void test_json_output()
+{
+    using ms = std::chrono::milliseconds;
+    std::vector<Raw> entries;
+
+    tpb::Required partial;
+    partial.set_b(7);
+    std::vector<unsigned char> partial_bytes(partial.ByteSizeLong());
+    partial.SerializePartialToArray(partial_bytes.data(), partial_bytes.size());
+    entries.push_back({MarshallingScheme::PROTOBUF, "test::required",
+                       tpb::Required::descriptor()->full_name(), t0, partial_bytes});
+
+    entries.push_back({MarshallingScheme::PROTOBUF,
+                       "test::bad",
+                       tpb::Sample::descriptor()->full_name(),
+                       t0 + ms(10),
+                       {0xff, 0xff, 0xff}});
+
+    std::vector<unsigned char> two_dccl;
+    for (int n : {3, 4})
+    {
+        tpb::DCCLSample d;
+        d.set_n(n);
+        auto bytes =
+            goby::middleware::SerializerParserHelper<tpb::DCCLSample,
+                                                     MarshallingScheme::DCCL>::serialize(d);
+        two_dccl.insert(two_dccl.end(), bytes.begin(), bytes.end());
+    }
+    entries.push_back({MarshallingScheme::DCCL, "test::dccl",
+                       tpb::DCCLSample::descriptor()->full_name(), t0 + ms(20), two_dccl});
+
+    tpb::Sample s;
+    s.set_n(5);
+    entries.push_back({MarshallingScheme::PROTOBUF, "test::fast",
+                       tpb::Sample::descriptor()->full_name(), t0 + ms(30), encode(s)});
+
+    write_log(dir / "json_cases.goby", entries);
+    CHECK(run("goby log convert json_cases.goby --format JSON") == 0);
+
+    std::vector<nlohmann::json> lines;
+    std::stringstream ss(slurp(dir / "json_cases.json"));
+    for (std::string line; std::getline(ss, line);) lines.push_back(nlohmann::json::parse(line));
+
+    CHECK(lines.size() == 5);
+    CHECK(lines[0]["_group_"] == "test::required");
+    CHECK(lines[0]["b"] == 7);
+    CHECK(!lines[0].contains("a"));
+    CHECK(lines[1]["_group_"] == "test::bad");
+    CHECK(lines[1].contains("_error_"));
+    CHECK(lines[2]["_group_"] == "test::dccl" && lines[2]["n"] == 3);
+    CHECK(lines[3]["_group_"] == "test::dccl" && lines[3]["n"] == 4);
+    CHECK(lines[4]["_group_"] == "test::fast" && lines[4]["n"] == 5);
+    for (const auto& l : lines)
+        CHECK(l["_utime_"].is_number() && l["_type_"].is_string() && l["_scheme_"].is_number());
+}
+
 int main(int argc, char* argv[])
 {
     goby::glog.add_stream(goby::util::logger::WARN, &std::cerr);
@@ -609,6 +667,7 @@ int main(int argc, char* argv[])
     test_summary(entries);
     test_failed_conversion();
     test_short_debug_string();
+    test_json_output();
 
     std::cout << slurp(dir / "summary.txt");
     fs::remove_all(dir);

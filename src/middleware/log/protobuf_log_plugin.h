@@ -30,6 +30,8 @@
 
 #include <google/protobuf/text_format.h>
 #include <google/protobuf/util/json_util.h>
+#include <google/protobuf/util/type_resolver.h>
+#include <google/protobuf/util/type_resolver_util.h>
 
 #include "goby/middleware/log.h"
 #include "goby/middleware/marshalling/protobuf.h"
@@ -166,6 +168,7 @@ template <int scheme> class ProtobufPluginBase : public LogPlugin
         return hdf5_entries;
     }
 
+    /// \brief One JSON object, or for an entry holding several messages an array of them
     std::shared_ptr<nlohmann::json> json_message(LogEntry& log_entry) override
     {
         auto j = std::make_shared<nlohmann::json>();
@@ -173,15 +176,40 @@ template <int scheme> class ProtobufPluginBase : public LogPlugin
 
         for (typename decltype(msgs)::size_type i = 0, n = msgs.size(); i < n; ++i)
         {
-            std::string jstr;
-            google::protobuf::util::MessageToJsonString(*msgs[i], &jstr);
+            auto parsed = nlohmann::json::parse(message_to_json(*msgs[i]), nullptr, false);
+            if (parsed.is_discarded())
+                throw(log::LogException("Invalid JSON for message of type: " + log_entry.type()));
 
             if (n > 1)
-                (*j)[n] = nlohmann::json::parse(jstr);
+                (*j)[i] = std::move(parsed);
             else
-                (*j) = nlohmann::json::parse(jstr);
+                (*j) = std::move(parsed);
         }
         return j;
+    }
+
+    /// \brief JSON for msg, which may be missing required fields; throws LogException on failure
+    std::string message_to_json(const google::protobuf::Message& msg,
+                                const google::protobuf::util::JsonPrintOptions& options = {})
+    {
+        // MessageToJsonString CHECK-fails on a message missing required fields (protobuf 3.x) and
+        // builds a new TypeResolver for every message outside the generated pool
+        const auto* pool = msg.GetDescriptor()->file()->pool();
+        auto& resolver = json_type_resolvers_[pool];
+        if (!resolver)
+            resolver.reset(google::protobuf::util::NewTypeResolverForDescriptorPool(
+                json_type_url_prefix, pool));
+
+        std::string json;
+        auto status = google::protobuf::util::BinaryToJsonString(
+            resolver.get(),
+            std::string(json_type_url_prefix) + "/" + msg.GetDescriptor()->full_name(),
+            msg.SerializePartialAsString(), &json, options);
+        if (!status.ok())
+            throw(log::LogException("Failed to convert message of type " +
+                                    msg.GetDescriptor()->full_name() +
+                                    " to JSON: " + std::string(status.message())));
+        return json;
     }
 
     using LogPlugin::register_read_hooks;
@@ -431,6 +459,10 @@ template <int scheme> class ProtobufPluginBase : public LogPlugin
 
   private:
     bool user_pool_first_;
+    static constexpr const char* json_type_url_prefix{"type.googleapis.com"};
+    std::map<const google::protobuf::DescriptorPool*,
+             std::unique_ptr<google::protobuf::util::TypeResolver>>
+        json_type_resolvers_;
 #ifdef GOBY_LOG_FAST_DEBUG_STRING
     google::protobuf::TextFormat::Printer debug_printer_;
 #endif

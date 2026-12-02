@@ -65,6 +65,7 @@
 - `goby log convert` exits non-zero and names the file when a conversion fails (for example, `goby_log_tool` is killed for running out of memory, which left a near-empty `.h5`); the other files of a `-j` batch are still converted.
 - Fixed `goby log convert` on Ubuntu 22.04 (Boost 1.74) skipping the first `PATH` directory when starting `goby_log_tool`, so it could run a different `goby_log_tool` than the one first on the `PATH`.
 - Fixed `goby log convert --format HDF5 --hdf5_chunk_length N` crashing when a message type's entry count is an exact multiple of N.
+- Fixed `goby log convert --format JSON` stopping at the first Protobuf message missing required fields; such messages are now written with the fields they have. An entry that cannot be parsed is written as a line with `_error_` (that line was built but never written), and an entry holding several DCCL messages is written as one line per message instead of stopping the conversion. Conditions in `goby_logger` rules also read messages missing required fields.
 - Fixed `goby log convert` (and `goby zeromq subscribe` and `goby test`) looping forever, allocating memory, on a PROTOBUF message whose bytes do not parse; it is now reported as a message that could not be parsed. An empty PROTOBUF message is now decoded as one message with no fields set, rather than skipped.
 
 ## Version 3.7.0
