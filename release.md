@@ -18,6 +18,7 @@
 - The descriptor entries a `LogPlugin` writes before an entry take that entry's timestamp (`LogContext::writing_timestamp()`) rather than the time of writing.
 - `goby log convert --format HDF5` leaves out Protobuf descriptors: fields whose type is from `google/protobuf/descriptor.proto` (such as the `FileDescriptorProto`s in intervehicle `Subscription` metadata, which were not written but were held in memory) and entries of these types. `--hdf5_include_descriptors` writes them.
 - `goby log convert --format HDF5` bounds the memory used to buffer messages: once its estimate passes `--hdf5_max_buffer_mb` (default 32), the message type holding the most is written out and its datasets are chunked; 0 holds every message as before. Chunks are now sized to their data (string chunks were always 256 characters wide), so files written with `--hdf5_chunk_length` are up to about half the size.
+- `goby log convert` is faster: DEBUG_TEXT 1.4x to 2.4x, JSON about 1.2x, and a regex selection costs nothing per entry. `goby log summary` is about 1.9x faster.
 
 ### Language bindings
 

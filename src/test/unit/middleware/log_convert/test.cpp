@@ -42,11 +42,13 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <iostream>
 #include <limits>
+#include <random>
 #include <set>
 #include <sstream>
 
@@ -513,6 +515,63 @@ void test_summary(const std::vector<Raw>& entries)
             CHECK(s["entries"] == 200);
 }
 
+// ProtobufPlugin::short_debug_string (used for DEBUG_TEXT) prints exactly what
+// Message::ShortDebugString does, here for special values, random bit patterns and short decimals
+void test_short_debug_string()
+{
+    std::vector<float> floats = {0.0f,
+                                 -0.0f,
+                                 1.0f,
+                                 0.1f,
+                                 1e-45f,
+                                 1e-40f,
+                                 std::numeric_limits<float>::min(),
+                                 std::numeric_limits<float>::max(),
+                                 std::numeric_limits<float>::lowest(),
+                                 std::numeric_limits<float>::infinity(),
+                                 -std::numeric_limits<float>::infinity(),
+                                 std::numeric_limits<float>::quiet_NaN()};
+    std::vector<double> doubles = {0.0,
+                                   -0.0,
+                                   0.1,
+                                   0.1 + 0.2,
+                                   5e-324,
+                                   1e-310,
+                                   std::numeric_limits<double>::min(),
+                                   std::numeric_limits<double>::max(),
+                                   std::numeric_limits<double>::lowest(),
+                                   std::numeric_limits<double>::infinity(),
+                                   -std::numeric_limits<double>::infinity(),
+                                   std::numeric_limits<double>::quiet_NaN()};
+
+    std::mt19937_64 rng(1);
+    for (int i = 0; i < 200000; ++i)
+    {
+        std::uint64_t bits = rng();
+        std::uint32_t bits32 = static_cast<std::uint32_t>(bits);
+        float f;
+        double d;
+        std::memcpy(&f, &bits32, sizeof(f));
+        std::memcpy(&d, &bits, sizeof(d));
+        floats.push_back(f);
+        doubles.push_back(d);
+        floats.push_back(static_cast<float>(i) / 1000);
+        doubles.push_back(static_cast<double>(i) / 1000 - 100);
+    }
+
+    goby::middleware::log::ProtobufPlugin plugin;
+    for (std::size_t begin = 0; begin < floats.size(); begin += 1000)
+    {
+        tpb::Floats msg;
+        for (std::size_t i = begin; i < std::min(begin + 1000, floats.size()); ++i)
+        {
+            msg.add_f(floats[i]);
+            msg.add_d(doubles[i]);
+        }
+        CHECK(plugin.short_debug_string(msg) == msg.ShortDebugString());
+    }
+}
+
 // goby log convert exits non-zero when one of its goby_log_tool children fails, after
 // converting the other files of the batch
 void test_failed_conversion()
@@ -549,6 +608,7 @@ int main(int argc, char* argv[])
     test_goby_output(entries);
     test_summary(entries);
     test_failed_conversion();
+    test_short_debug_string();
 
     std::cout << slurp(dir / "summary.txt");
     fs::remove_all(dir);

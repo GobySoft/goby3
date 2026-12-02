@@ -57,6 +57,8 @@ void LogContext::reset()
     new_type_hook.clear();
     new_group_hook.clear();
     filter_hook.clear();
+    read_indexes_.clear();
+    read_indexes_filter_count_ = 0;
 
     group_index_ = 1;
     type_index_ = 1;
@@ -180,32 +182,52 @@ void LogEntry::parse(std::istream* s, LogContext& ctx)
         glog.is(DEBUG2) && glog << "Reading entry of " << size << " bytes (" << data_size
                                 << " bytes data)" << std::endl;
 
-        scheme = read_one<uint<scheme_bytes_>::type>(s, &crc);
-        auto group_index(read_one<uint<group_bytes_>::type>(s, &crc));
-        auto type_index(read_one<uint<type_bytes_>::type>(s, &crc));
+        constexpr int header_bytes = scheme_bytes_ + group_bytes_ + type_bytes_ + timestamp_bytes_;
+        unsigned char header[header_bytes];
+        const int read_header_bytes = (ctx.version_ >= VERSION_ADD_TIMESTAMP)
+                                          ? header_bytes
+                                          : header_bytes - timestamp_bytes_;
+        s->read(reinterpret_cast<char*>(header), read_header_bytes);
+        crc.process_bytes(header, read_header_bytes);
+
+        auto netint = [](const unsigned char* bytes, int size)
+        {
+            std::uint64_t u = 0;
+            for (int i = 0; i < size; ++i) u = (u << 8) | bytes[i];
+            return u;
+        };
+        scheme = netint(header, scheme_bytes_);
+        auto group_index =
+            static_cast<uint<group_bytes_>::type>(netint(header + scheme_bytes_, group_bytes_));
+        auto type_index = static_cast<uint<type_bytes_>::type>(
+            netint(header + scheme_bytes_ + group_bytes_, type_bytes_));
         if (ctx.version_ >= VERSION_ADD_TIMESTAMP)
         {
-            auto timestamp(read_one<uint<timestamp_bytes_>::type>(s, &crc));
+            auto timestamp =
+                netint(header + scheme_bytes_ + group_bytes_ + type_bytes_, timestamp_bytes_);
             glog.is(DEBUG2) && glog << "Timestamp: " << timestamp << " microseconds" << std::endl;
             timestamp_ = goby::time::convert<decltype(timestamp_)>(
                 timestamp * boost::units::si::micro * boost::units::si::seconds);
         }
 
-        auto data_start_pos = s->tellg();
+        // bytes read since the start of the data, to seek back without tellg(), which costs a system call
+        std::streamoff data_bytes_read = 0;
         try
         {
             data_.resize(data_size);
             s->read(reinterpret_cast<char*>(data_.data()), data_size);
+            data_bytes_read = data_size;
 
             crc.process_bytes(data_.data(), data_.size());
 
             auto calculated_crc = crc.checksum();
             auto given_crc(read_one<uint<crc_bytes_>::type>(s));
+            data_bytes_read += crc_bytes_;
 
             if (calculated_crc != given_crc)
             {
                 // return to where we started reading data as the size might have been corrupt
-                s->seekg(data_start_pos);
+                s->seekg(-data_bytes_read, std::ios::cur);
                 data_.clear();
                 throw(
                     log::LogException("Invalid CRC on packet: given: " + std::to_string(given_crc) +
@@ -214,15 +236,19 @@ void LogEntry::parse(std::istream* s, LogContext& ctx)
         }
         catch (std::ios_base::failure& e)
         {
+            data_bytes_read += s->gcount();
             // clear EOF, etc.
             s->clear();
             // return to where data reading starting in case size was corrupted
-            s->seekg(data_start_pos);
+            s->seekg(-data_bytes_read, std::ios::cur);
             throw(log::LogException("Failed to read " + std::to_string(size) + " bytes of data (" +
                                     e.what() +
                                     "); seeking back to start of data read in hopes "
                                     "of finding valid next message."));
         }
+
+        if (scheme == scheme_group_index_ || scheme == scheme_type_index_)
+            ctx.read_indexes_.clear();
 
         if (scheme == scheme_group_index_)
         {
@@ -281,52 +307,66 @@ void LogEntry::parse(std::istream* s, LogContext& ctx)
         {
             scheme_ = scheme;
 
-            std::string type = "_unknown" + std::to_string(type_index) + "_";
-            auto type_it = ctx.types_[scheme].right.find(type_index),
-                 type_end_it = ctx.types_[scheme].right.end();
-
-            if (ctx.version_ < VERSION_ADD_SCHEME_TO_GROUP_TYPE_MAPPING)
+            if (ctx.read_indexes_filter_count_ != ctx.filter_hook.size())
             {
-                type_it = ctx.types_[legacy_scheme].right.find(type_index);
-                type_end_it = ctx.types_[legacy_scheme].right.end();
+                ctx.read_indexes_.clear();
+                ctx.read_indexes_filter_count_ = ctx.filter_hook.size();
             }
 
-            if (type_it != type_end_it)
-                type = type_it->second;
-            else
+            std::uint64_t index_key = (static_cast<std::uint64_t>(scheme) << 32) |
+                                      (static_cast<std::uint64_t>(group_index) << 16) | type_index;
+            auto index_it = ctx.read_indexes_.find(index_key);
+            if (index_it == ctx.read_indexes_.end())
+            {
+                LogContext::ReadIndex index;
+                index.type = "_unknown" + std::to_string(type_index) + "_";
+                auto type_it = ctx.types_[scheme].right.find(type_index),
+                     type_end_it = ctx.types_[scheme].right.end();
+
+                if (ctx.version_ < VERSION_ADD_SCHEME_TO_GROUP_TYPE_MAPPING)
+                {
+                    type_it = ctx.types_[legacy_scheme].right.find(type_index);
+                    type_end_it = ctx.types_[legacy_scheme].right.end();
+                }
+
+                index.type_found = (type_it != type_end_it);
+                if (index.type_found)
+                    index.type = type_it->second;
+
+                index.group = "_unknown" + std::to_string(group_index) + "_";
+                auto group_it = ctx.groups_[scheme].right.find(group_index),
+                     group_end_it = ctx.groups_[scheme].right.end();
+
+                if (ctx.version_ < VERSION_ADD_SCHEME_TO_GROUP_TYPE_MAPPING)
+                {
+                    group_it = ctx.groups_[legacy_scheme].right.find(group_index);
+                    group_end_it = ctx.groups_[legacy_scheme].right.end();
+                }
+
+                index.group_found = (group_it != group_end_it);
+                if (index.group_found)
+                    index.group = group_it->second;
+
+                index.filtered =
+                    ctx.filter_hook.count(LogFilter{scheme_, index.group, index.type}) != 0;
+                index_it = ctx.read_indexes_.emplace(index_key, std::move(index)).first;
+            }
+            const LogContext::ReadIndex& index = index_it->second;
+
+            if (!index.type_found)
                 glog.is(WARN) && glog << "No type entry in file for type index: " << type_index
                                       << std::endl;
+            type_ = index.type;
 
-            type_ = type;
-
-            std::string group = "_unknown" + std::to_string(group_index) + "_";
-            auto group_it = ctx.groups_[scheme].right.find(group_index),
-                 group_end_it = ctx.groups_[scheme].right.end();
-
-            if (ctx.version_ < VERSION_ADD_SCHEME_TO_GROUP_TYPE_MAPPING)
-            {
-                group_it = ctx.groups_[legacy_scheme].right.find(group_index);
-                group_end_it = ctx.groups_[legacy_scheme].right.end();
-            }
-
-            if (group_it != group_end_it)
-                group = group_it->second;
-            else
+            if (!index.group_found)
                 glog.is(WARN) && glog << "No group entry in file for group index: " << group_index
                                       << std::endl;
 
-            group_ = goby::middleware::DynamicGroup(group);
+            group_ = goby::middleware::DynamicGroup(index.group);
 
-            LogFilter filt{scheme_, group, type_};
-            if (ctx.filter_hook.count(filt))
-            {
-                filter_matched = true;
-                ctx.filter_hook[filt](data_);
-            }
-            else
-            {
-                filter_matched = false;
-            }
+            filter_matched = index.filtered;
+            if (filter_matched)
+                ctx.filter_hook.at(LogFilter{scheme_, index.group, index.type})(data_);
         }
     } while (scheme == scheme_group_index_ || scheme == scheme_type_index_ || filter_matched);
 
