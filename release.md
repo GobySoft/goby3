@@ -4,7 +4,7 @@
 
 ### Bugs
 
-- Fixed pAcommsHandler's `MOVE_LISTEN_DRIVER_TO_PRIMARY` never restarting the old primary driver after an `ACOMMS_DRIVER_RESET` (or driver failure), so the swapped-out modem stopped listening and a second swap could not bring it back.
+- Fixed pAcommsHandler's `MOVE_LISTEN_DRIVER_TO_PRIMARY` never restarting the old primary driver after an `ACOMMS_DRIVER_RESET` (or driver failure), so the swapped-out modem stopped listening and a second swap could not bring it back ([#536](https://github.com/GobySoft/goby3/pull/536)).
 
 ## Version 3.8.0
 
