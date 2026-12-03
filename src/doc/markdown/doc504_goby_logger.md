@@ -43,6 +43,51 @@ secondary_log {
 
 A secondary log is written to `{platform-name}_{date-time}_{name}.goby` (with a `{platform-name}_{name}_latest.goby` symlink, unless `omit { latest_symlink: true }`). Each message is written to every log whose regexes match it. Logs opened at the same time (at startup or by one `LoggerRequest`) share the same `{date-time}`.
 
+### Logging rules
+
+Rules choose which of the messages matching a log's regexes it keeps, depending on named conditions that `goby_logger` updates from the messages it receives:
+
+- `condition` (at the top level, shared by every log): a `name`, the `group` and `type` (and optionally `scheme`) of the message it is updated from, and one test:
+  - `field`, `op` and `value`, as in `goby test` (`EQ`, `NE`, `LT`, `LE`, `GT`, `GE`, `REGEX`, `EXISTS`, `ABSENT`; enums compare by name), or
+  - `inside`: the position given by `lat_field` and `lon_field` is inside a polygon of three or more `vertex` (convex or not) or a circle (`center` and `radius` in metres). A message without a position keeps the last value.
+
+  A condition is `initial` (default false) until its first message. Only these messages are decoded; logged messages never are.
+- `rule` (repeated, per log: `secondary_log { rule {...} }`, or at the top level for the primary log): a `group_regex` and `type_regex` (default `".*"`), an `action` (`INCLUDE` or `OMIT`), and optionally `when` (applies only while all of these conditions are true), `unless` (only while none of them is) and `max_frequency` (`INCLUDE` only: keep the first message in each 1/`max_frequency` second window, per scheme, group and type, using the clock that follows simulation warp).
+
+For each message, the first rule that matches its group and type and whose conditions hold decides; if none does, the log's `default_action` (default `INCLUDE`) does. `LoggerStatus` counts the messages each log's rules dropped in `entries_omitted`. A rule naming an unknown or invalid condition (for example an unknown type or field, or a polygon of fewer than three vertices) or giving `max_frequency` on an `OMIT` rule stops `goby_logger` if it is in the primary log, and otherwise disables that log, with the problem in its `LoggerStatus` `error`.
+
+For example, a "survey" log that keeps the sonar at its full rate while the helm is driving, keeps everything else at no more than 1 Hz, and keeps nothing inside a keep-out area:
+
+```
+condition {
+  name: "driving"
+  group: "goby::middleware::frontseat::helm_state"
+  type: "goby.middleware.frontseat.protobuf.HelmStateReport"
+  field: "state"
+  op: EQ
+  value: "HELM_DRIVE"
+}
+condition {
+  name: "in_keep_out"
+  group: "goby::middleware::frontseat::node_status"
+  type: "goby.middleware.frontseat.protobuf.NodeStatus"
+  inside {
+    lat_field: "global_fix.lat"
+    lon_field: "global_fix.lon"
+    vertex { lat: 41.52 lon: -70.67 }
+    vertex { lat: 41.53 lon: -70.67 }
+    vertex { lat: 41.53 lon: -70.65 }
+    vertex { lat: 41.52 lon: -70.66 }
+  }
+}
+secondary_log {
+  name: "survey"
+  rule { action: OMIT when: "in_keep_out" }
+  rule { group_regex: "sonar::.*" when: "driving" }
+  rule { max_frequency: 1 }
+}
+```
+
 ### goby_logger subscriptions
 
 The key subscription for `goby_logger` (besides all the messages to be logged) is:
@@ -83,7 +128,7 @@ goby zeromq publish goby::logger::request goby.middleware.protobuf.LoggerRequest
 
 ### goby_logger publications
 
-`goby_logger` publishes the state of each of its logs (whether it is logging, the current file, and the bytes and entries written to it) whenever it changes, and every `status_interval` seconds:
+`goby_logger` publishes the state of each of its logs (whether it is logging, the current file, and the bytes and entries written to it and omitted by its rules) whenever it changes, and every `status_interval` seconds:
 
 ```
 - group: goby::logger::status

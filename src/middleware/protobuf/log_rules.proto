@@ -1,0 +1,99 @@
+// Copyright 2026:
+//   GobySoft, LLC (2013-)
+//   Community contributors (see AUTHORS file)
+// File authors:
+//   Toby Schneider <toby@gobysoft.org>
+//
+//
+// This file is part of the Goby Underwater Autonomy Project Libraries
+// ("The Goby Libraries").
+//
+// The Goby Libraries are free software: you can redistribute them and/or modify
+// them under the terms of the GNU Lesser General Public License as published by
+// the Free Software Foundation, either version 2.1 of the License, or
+// (at your option) any later version.
+//
+// The Goby Libraries are distributed in the hope that they will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Lesser General Public License for more details.
+//
+// You should have received a copy of the GNU Lesser General Public License
+// along with Goby.  If not, see <http://www.gnu.org/licenses/>.
+
+
+syntax = "proto2";
+import "goby/protobuf/option_extensions.proto";
+import "goby/middleware/protobuf/geographic.proto";
+import "goby/middleware/protobuf/pubsub_test.proto";
+
+package goby.middleware.protobuf;
+
+// A named true/false state, updated from the messages on one group and type
+message LogCondition
+{
+    required string name = 1
+        [(goby.field).description = "Referenced by LogRule.when and LogRule.unless"];
+    required string group = 2;
+    required string type = 3
+        [(goby.field).description = "e.g. 'goby.middleware.protobuf.NavigationReport'"];
+    optional int32 scheme = 4
+        [(goby.field).description =
+             "Marshalling scheme number: 1 (PROTOBUF), 2 (DCCL) or 7 (JSON). If unset, "
+             "PROTOBUF or DCCL"];
+
+    // Exactly one test: field/op/value, or inside
+    optional string field = 5
+        [(goby.field).description =
+             "Dotted path into the message, with [n] for repeated fields, e.g. 'pos.lat'"];
+    optional PubSubTestCondition.Op op = 6;
+    optional string value = 7
+        [(goby.field).description =
+             "Value to compare against. Numeric comparison when both sides parse as numbers, "
+             "otherwise string comparison (enums compare by name). Regex for REGEX."];
+
+    optional bool initial = 8
+        [default = false,
+         (goby.field).description = "Value before the first message (for inside: the first fix)"];
+
+    message Inside
+    {
+        required string lat_field = 1
+            [(goby.field).description = "Dotted path to the latitude (degrees)"];
+        required string lon_field = 2
+            [(goby.field).description = "Dotted path to the longitude (degrees)"];
+        repeated LatLonPoint vertex = 3 [
+            (goby.field).description =
+                "Polygon of 3 or more vertices, convex or not; edges are straight in lat/lon"
+        ];
+        optional LatLonPoint center = 4 [(goby.field).description = "Circle center"];
+        optional double radius = 5 [(goby.field).description = "Circle radius (metres)"];
+    }
+    optional Inside inside = 9 [
+        (goby.field).description =
+            "True while the position is inside the polygon or circle (boundary included). A "
+            "message without both fields keeps the last value"
+    ];
+}
+
+// Selects the entries a log keeps
+message LogRule
+{
+    enum Action
+    {
+        INCLUDE = 1;
+        OMIT = 2;
+    }
+    optional string group_regex = 1 [default = ".*"];
+    optional string type_regex = 2 [default = ".*"];
+    optional Action action = 3 [default = INCLUDE];
+    repeated string when = 4
+        [(goby.field).description = "Applies only while all of these conditions are true"];
+    repeated string unless = 5
+        [(goby.field).description = "Applies only while none of these conditions are true"];
+    optional double max_frequency = 6 [
+        (goby.field).description =
+            "INCLUDE only: keep the first entry in each 1/max_frequency second window (Hz), per "
+            "scheme, group and type"
+    ];
+}

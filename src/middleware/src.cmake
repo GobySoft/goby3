@@ -26,6 +26,7 @@ protobuf_generate_cpp_dccl(MIDDLEWARE_PROTO_SRCS MIDDLEWARE_PROTO_HDRS
   middleware/protobuf/logger.proto
   middleware/protobuf/tool_config.proto
   middleware/protobuf/pubsub_test.proto
+  middleware/protobuf/log_rules.proto
   )
 
 set(MIDDLEWARE_SRC
@@ -37,6 +38,7 @@ set(MIDDLEWARE_SRC
   middleware/application/configuration_reader.cpp
   middleware/application/tool.cpp
   middleware/log/log_entry.cpp
+  middleware/log/rules.cpp
   middleware/frontseat/interface.cpp
   ${MIDDLEWARE_PROTO_SRCS} ${MIDDLEWARE_PROTO_HDRS} 
   )
