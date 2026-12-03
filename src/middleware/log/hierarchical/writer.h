@@ -110,6 +110,8 @@ bool is_descriptor_type(const google::protobuf::Descriptor* desc);
 struct Column
 {
     const MessageCollection& collection;
+    /// Type of the collection's messages
+    const google::protobuf::Descriptor* desc;
     /// The embedded message fields that hold `field`, outermost first
     std::vector<const google::protobuf::FieldDescriptor*> parents;
     const google::protobuf::FieldDescriptor* field{nullptr};

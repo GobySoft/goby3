@@ -8,6 +8,7 @@ add_subdirectory(log)
 add_subdirectory(log_rules)
 add_subdirectory(log_convert)
 add_subdirectory(log_hierarchical)
+add_subdirectory(log_cf_metadata)
 
 if(enable_hdf5)
   add_subdirectory(hdf5)

@@ -132,4 +132,36 @@ message LogConvertToolConfig
         default = INCLUDE,
         (goby.field).description = "Action for entries that no rule decides"
     ];
+
+    message CFMessageOverride
+    {
+        required string type = 1
+            [(goby.field).description = "Full Protobuf name of the message"];
+        optional goby.CFGroup cf = 2;
+    }
+    repeated CFMessageOverride cf_message = 60 [(goby.field) = {
+        description: "CF metadata for a message type, added to (and overriding) its (goby.msg).cf option"
+        cfg { action: ADVANCED }
+    }];
+
+    message CFVariableOverride
+    {
+        required string type = 1 [
+            (goby.field).description =
+                "Full Protobuf name of the message that holds the field (which may itself be embedded in the logged message)"
+        ];
+        required string field = 2 [
+            (goby.field).description =
+                "Field name, or a path through embedded messages (e.g. 'sample.temp')"
+        ];
+        optional string udunits = 3 [
+            (goby.field).description =
+                "UDUNITS-2 unit of the field (e.g. 'degC'), used in place of its (dccl.field).udunits option"
+        ];
+        optional goby.CFVariable cf = 4;
+    }
+    repeated CFVariableOverride cf_variable = 61 [(goby.field) = {
+        description: "Units and CF metadata for a field, added to (and overriding) its (dccl.field).udunits and (goby.field).cf options, e.g. for messages that cannot be recompiled. Written as the 'units' and 'standard_name' attributes in HDF5"
+        cfg { action: ADVANCED }
+    }];
 }

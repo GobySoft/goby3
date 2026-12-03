@@ -1,0 +1,55 @@
+syntax = "proto2";
+import "dccl/option_extensions.proto";
+import "goby/protobuf/option_extensions.proto";
+
+package goby.test.middleware.log_cf.protobuf;
+
+message Position
+{
+    optional double lat = 1 [(goby.field).cf.standard_name = "latitude"];
+    optional double lon = 2 [(goby.field).cf.standard_name = "longitude"];
+    optional double depth = 3
+        [(goby.field).cf = { standard_name: "depth" positive: DOWN }];
+}
+
+message Header
+{
+    optional double time = 1;
+    optional string source = 2;
+    repeated double times = 3;
+}
+
+message Sample
+{
+    option (dccl.msg).unit_system = "si";
+    option (goby.msg).cf = {
+        time_field: "header.time"
+        attribute { name: "platform" value: "auv1" }
+    };
+
+    optional Header header = 1;
+    optional Position position = 2;
+    optional double temperature = 3 [(goby.field) = {
+        description: "Water temperature"
+        cf {
+            standard_name: "sea_water_temperature"
+            attribute { name: "comment" value: "uncalibrated" }
+            attribute { name: "instrument" value: "ctd1" }
+        }
+    }];
+    optional double range = 4
+        [(dccl.field).units = { derived_dimensions: "length" }];
+    optional int32 count = 5 [(dccl.field).description = "Number of pings"];
+    optional string name = 6 [(goby.field).cf.standard_name = "platform_name"];
+    repeated Header past = 7;
+    optional Position hidden = 8 [(goby.field).cf.omit = true];
+    optional double pressure = 9 [(goby.field) = {
+        description: "Not used"
+        cf { long_name: "Pressure at the sensor" }
+    }];
+}
+
+message Plain
+{
+    optional int32 n = 1;
+}

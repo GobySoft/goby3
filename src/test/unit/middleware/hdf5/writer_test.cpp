@@ -25,6 +25,7 @@
 //  - a chunked collection whose entry count is an exact multiple of the chunk length
 //  - writing collections in parts (to bound memory) gives the same contents as writing them at once
 //  - Protobuf descriptor fields and entries are left out unless include_descriptors is set
+//  - the "units" and "standard_name" attributes from the CF metadata
 
 #include <cstdlib>
 #include <filesystem>
@@ -35,6 +36,7 @@
 
 #include <H5Cpp.h>
 #include <google/protobuf/descriptor.pb.h>
+#include <google/protobuf/text_format.h>
 
 #include "goby/middleware/log/hdf5/hdf5.h"
 #include "goby/middleware/log/hdf5/hdf5_plugin.h"
@@ -44,8 +46,7 @@
 #include "goby/test/unit/middleware/hdf5/writer_test.pb.h"
 
 #define CHECK(x)                                                                            \
-    do                                                                                      \
-    {                                                                                       \
+    do {                                                                                    \
         if (!(x))                                                                           \
         {                                                                                   \
             std::cerr << __FILE__ << ":" << __LINE__ << ": CHECK failed: " #x << std::endl; \
@@ -288,6 +289,60 @@ void test_descriptors()
     }
 }
 
+// the value of a string attribute of a dataset, or "" if it has none
+std::string attribute(H5::H5File& file, const std::string& dataset, const std::string& name)
+{
+    H5::DataSet ds = file.openDataSet(dataset);
+    if (!ds.attrExists(name))
+        return std::string();
+    H5::Attribute attr = ds.openAttribute(name);
+    std::string value;
+    attr.read(attr.getStrType(), value);
+    return value;
+}
+
+void test_cf_attributes()
+{
+    goby::middleware::log::cf::Resolver::Config cfg;
+    CHECK(google::protobuf::TextFormat::ParseFromString(
+        R"(cf_variable {
+               type: "goby.test.middleware.hdf5.protobuf.Outer" field: "n" udunits: "m"
+               cf { standard_name: "depth" }
+           }
+           cf_variable {
+               type: "goby.test.middleware.hdf5.protobuf.Inner" field: "value" udunits: "degC"
+           }
+           cf_variable {
+               type: "goby.test.middleware.hdf5.protobuf.Inner" field: "label"
+               cf { standard_name: "platform_name" }
+           })",
+        &cfg));
+
+    // written at once, and in parts: the attributes are written with the dataset's first part
+    for (std::size_t max_buffer_bytes : {std::size_t(0), std::size_t(1)})
+    {
+        auto path = dir / "cf.h5";
+        {
+            Writer writer(path.string(), true, false, 0, false, 0, false, max_buffer_bytes,
+                          goby::middleware::log::cf::Resolver(cfg.cf_message(), cfg.cf_variable()));
+            for (int i = 0; i < 20; ++i) writer.add_entry(make_entry("chan", i, make_outer(i)));
+            writer.write();
+        }
+
+        H5::H5File file(path.string(), H5F_ACC_RDONLY);
+        CHECK(attribute(file, outer_path + "/n", "units") == "m");
+        CHECK(attribute(file, outer_path + "/n", "standard_name") == "depth");
+        CHECK(attribute(file, outer_path + "/inner/value", "units") == "degC");
+        CHECK(attribute(file, outer_path + "/inner/value", "standard_name").empty());
+        CHECK(attribute(file, outer_path + "/inner/label", "units").empty());
+        CHECK(attribute(file, outer_path + "/inner/label", "standard_name") == "platform_name");
+        CHECK(attribute(file, outer_path + "/data", "units").empty());
+        CHECK(attribute(file, outer_path + "/_utime_", "units") ==
+              "microseconds since 1970-01-01T00:00:00Z");
+        CHECK(attribute(file, outer_path + "/_scheme_", "units").empty());
+    }
+}
+
 int main(int /*argc*/, char* argv[])
 {
     goby::glog.add_stream(goby::util::logger::WARN, &std::cerr);
@@ -298,6 +353,7 @@ int main(int /*argc*/, char* argv[])
 
     test_exact_multiple_of_chunk_length();
     test_written_in_parts();
+    test_cf_attributes();
     test_descriptors();
 
     fs::remove_all(dir);

@@ -26,6 +26,44 @@ extend .google.protobuf.EnumValueOptions
     optional GobyEnumValueOptions ev = 1009;
 }
 
+// Climate and Forecast (CF) metadata for a field written to NetCDF or HDF5
+// by "goby log convert". Units come from (dccl.field).udunits
+message CFVariable
+{
+    // from the CF standard name table, e.g. "sea_water_temperature"
+    optional string standard_name = 1;
+    // defaults to the field's description
+    optional string long_name = 2;
+    enum Positive
+    {
+        UP = 1;
+        DOWN = 2;
+    }
+    // marks a vertical coordinate, e.g. DOWN for depth
+    optional Positive positive = 3;
+    // leave this field (and any fields within it) out of NetCDF
+    optional bool omit = 4 [default = false];
+
+    message Attribute
+    {
+        required string name = 1;
+        required string value = 2;
+    }
+    // any other attribute, e.g. "comment"
+    repeated Attribute attribute = 10;
+}
+
+// CF metadata for a message type written to NetCDF by "goby log convert"
+message CFGroup
+{
+    // field of this message (e.g. "time" or "header.time") to use as the time
+    // coordinate, in place of the time the entry was logged
+    optional string time_field = 1;
+    // leave this message type out of NetCDF
+    optional bool omit = 2 [default = false];
+    repeated CFVariable.Attribute attribute = 10;
+}
+
 message GobyFieldOptions
 {
     optional string description = 100;
@@ -55,6 +93,8 @@ message GobyFieldOptions
         optional string env = 4;
     }
     optional ConfigurationOptions cfg = 200;
+
+    optional CFVariable cf = 300;
 }
 
 message GobyMessageOptions
@@ -83,6 +123,8 @@ message GobyMessageOptions
         optional Tool tool = 1;
     }
     optional ConfigurationOptions cfg = 200;
+
+    optional CFGroup cf = 300;
 }
 
 message GobyEnumValueOptions

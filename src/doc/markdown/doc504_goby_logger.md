@@ -219,6 +219,42 @@ Messages are buffered so that each dataset can be written at once. `--hdf5_max_b
 
 Protobuf descriptors are left out: fields whose type comes from `google/protobuf/descriptor.proto`, such as the `FileDescriptorProto`s in an intervehicle `Subscription`'s `metadata`, and entries of these types. They can be large, and the log carries the descriptors anyway. `--hdf5_include_descriptors` writes them.
 
+#### Units and standard names
+
+Each field's dataset gets a `units` attribute when the field declares its unit as a [UDUNITS-2](https://docs.unidata.ucar.edu/udunits/current/) string with `(dccl.field).udunits` (which needs Goby built against DCCL 5.2 or newer), and a `standard_name` attribute when it declares a name from the [CF standard name table](https://cfconventions.org/Data/cf-standard-names/current/build/cf-standard-name-table.html) with `(goby.field).cf`:
+
+```protobuf
+import "dccl/option_extensions.proto";
+import "goby/protobuf/option_extensions.proto";
+
+message CTD
+{
+    required double time = 1 [
+        (dccl.field).udunits = "s",
+        (goby.field).cf.standard_name = "time"
+    ];
+    optional double temperature = 2 [
+        (dccl.field).udunits = "degC",
+        (goby.field).cf.standard_name = "sea_water_temperature"
+    ];
+}
+```
+
+The unit is written as declared (`degC`), and values are not converted. A field with the standard name `time` and a unit of time is a time since the Unix epoch: its `units` are written as `s since 1970-01-01T00:00:00Z`, as are those of `_utime_` (`microseconds since ...`).
+
+For messages that can't be recompiled (or logs already written), `cf_variable` in the configuration gives or overrides both. `type` is the message that holds the field, wherever that message is embedded, and `field` may be a path (`sample.temp`):
+
+```
+cf_variable {
+    type: "acme.protobuf.CTD"
+    field: "temperature"
+    udunits: "degC"
+    cf { standard_name: "sea_water_temperature" }
+}
+```
+
+`-v` lists the numeric fields written without units.
+
 ### Selecting entries
 
 By default every entry is converted. `--type_regex` and `--group_regex` (must match) and `--exclude_type_regex` and `--exclude_group_regex` (must not match) select entries by type and group. After them, `condition`, `rule` and `default_action` choose entries exactly as in [goby_logger's rules](#logging-rules), so a full log can be cut down offline to what a rule-based log would have kept from the same messages (`max_frequency` windows are aligned to the clock, so the same entries are kept). Each condition is updated from every entry on its group and type, even one the regexes exclude, and starts from `initial` in each input file. Conditions and rules are easiest to give in a configuration file (`-c convert.pb.cfg`), but can also be given on the command line:
