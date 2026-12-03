@@ -25,7 +25,7 @@ Guidance for Claude when working in this repository.
 
 ## Versioning and ABI
 
-- The SONAME is `MAJOR.MINOR`, so patch releases must keep the ABI of their series; `scripts/abi_check.sh` checks this. A change that breaks it (including a new field in a compiled Protobuf message) needs the next minor version in `CMakeLists.txt` if the series has already been released.
+- The SONAME is `MAJOR.MINOR`, so patch releases must keep the ABI of their series; `scripts/abi_check.sh` checks this. CI runs it only on `3.0` and tags, so run it locally before merging a change to a public header or a compiled Protobuf message. A change that breaks it (including a new field in a compiled Protobuf message) needs the next minor version in `CMakeLists.txt` if the series has already been released.
 
 ## Dependencies
 

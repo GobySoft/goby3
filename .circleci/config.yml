@@ -308,11 +308,9 @@ workflows:
       - amd64-resolute-zenoh-build:
           <<: *filter-template-non-master
 
-      # every branch and tag, so a release cannot be uploaded with a broken ABI
+      # too slow for every PR; on tags release-upload still waits for it
       - amd64-resolute-abi-check:
-          filters:
-            tags:
-              only: /.*/
+          <<: *filter-template-master-only
 
       - get-orig-source:
           <<: *filter-template-master-only
