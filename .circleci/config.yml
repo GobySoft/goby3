@@ -528,6 +528,8 @@ jobs:
       - restore_cache: *restore-ccache
       - run:
           name: Check ABI against the latest release of this series
+          # the script logs each build to a file, so a cold build prints nothing for its whole length
+          no_output_timeout: 60m
           # a fixed work directory keeps the base release's paths, and so its ccache entries, stable
           command: scripts/abi_check.sh --jobs 4 --work-dir /root/abi-check -- -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
       - run: *run-ccache-finish
