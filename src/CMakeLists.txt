@@ -30,6 +30,22 @@ if(DCCL_INCLUDE_DIR)
   protobuf_include_dirs("${DCCL_INCLUDE_DIR}")
 endif()
 
+# (dccl.field).udunits needs DCCL 5.2 or newer with a protoc-gen-dccl built with UDUNITS-2
+set(DCCL_UDUNITS_CHECK_DIR "${CMAKE_BINARY_DIR}/CMakeFiles/dccl_udunits_check")
+file(WRITE "${DCCL_UDUNITS_CHECK_DIR}/udunits_check.proto"
+  "syntax = \"proto2\";\nimport \"dccl/option_extensions.proto\";\nmessage GobyDCCLUdunitsCheck { optional double x = 1 [(dccl.field).udunits = \"m\"]; }\n")
+execute_process(
+  COMMAND ${PROTOBUF_PROTOC_EXECUTABLE} --cpp_out ${DCCL_UDUNITS_CHECK_DIR} --dccl_out ${DCCL_UDUNITS_CHECK_DIR}
+          -I${DCCL_UDUNITS_CHECK_DIR} -I${DCCL_INCLUDE_DIR} -I${PROTOBUF_INCLUDE_DIR}
+          ${DCCL_UDUNITS_CHECK_DIR}/udunits_check.proto
+  RESULT_VARIABLE DCCL_UDUNITS_CHECK_RESULT OUTPUT_QUIET ERROR_QUIET)
+if(DCCL_UDUNITS_CHECK_RESULT EQUAL 0)
+  set(DCCL_HAS_UDUNITS ON)
+else()
+  set(DCCL_HAS_UDUNITS OFF)
+endif()
+message(STATUS "\tDCCL supports (dccl.field).udunits: ${DCCL_HAS_UDUNITS}")
+
 #proj
 goby_find_required_package(Proj)
 

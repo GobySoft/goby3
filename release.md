@@ -19,6 +19,8 @@
 - The descriptor entries a `LogPlugin` writes before an entry take that entry's timestamp (`LogContext::writing_timestamp()`) rather than the time of writing.
 - `goby log convert --format HDF5` leaves out Protobuf descriptors: fields whose type is from `google/protobuf/descriptor.proto` (such as the `FileDescriptorProto`s in intervehicle `Subscription` metadata, which were not written but were held in memory) and entries of these types. `--hdf5_include_descriptors` writes them.
 - `goby log convert --format HDF5` bounds the memory used to buffer messages: once its estimate passes `--hdf5_max_buffer_mb` (default 32), the message type holding the most is written out and its datasets are chunked; 0 holds every message as before. Chunks are now sized to their data (string chunks were always 256 characters wide), so files written with `--hdf5_chunk_length` are up to about half the size.
+- `(goby.field).cf` and `(goby.msg).cf` declare Climate and Forecast (CF) metadata for a field (`standard_name`, `long_name`, `positive`, `omit`, other attributes) and for a message type; `goby log convert` takes additions and overrides to these as `cf_variable` (which can also give the field's `udunits`) and `cf_message` ([#527](https://github.com/GobySoft/goby3/pull/527)).
+- `goby log convert --format HDF5` writes a `units` attribute from each field's `(dccl.field).udunits` (DCCL 5.2 or newer) or `cf_variable`, a `standard_name` attribute from its `(goby.field).cf`, and `units` on `_utime_` ([#527](https://github.com/GobySoft/goby3/pull/527)).
 - `goby log convert` is faster: DEBUG_TEXT 1.4x to 2.4x, JSON about 1.2x, and a regex selection costs nothing per entry. `goby log summary` is about 1.9x faster.
 
 ### Language bindings

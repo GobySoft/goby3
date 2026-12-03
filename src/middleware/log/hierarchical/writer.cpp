@@ -442,7 +442,7 @@ void goby::middleware::log::hierarchical::Writer::write_message_collection(
     const google::protobuf::Descriptor* desc =
         message_collection.entries.begin()->second.msg->GetDescriptor();
 
-    Column column{message_collection};
+    Column column{message_collection, desc};
     column.dims.push_back(messages.size());
     for (const auto* field_desc : find_fields_and_extensions(desc))
         write_field_selector(column, field_desc, messages);

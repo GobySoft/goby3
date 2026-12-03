@@ -39,6 +39,7 @@ set(MIDDLEWARE_SRC
   middleware/application/tool.cpp
   middleware/log/log_entry.cpp
   middleware/log/hierarchical/writer.cpp
+  middleware/log/cf_metadata.cpp
   middleware/log/rules.cpp
   middleware/frontseat/interface.cpp
   ${MIDDLEWARE_PROTO_SRCS} ${MIDDLEWARE_PROTO_HDRS} 

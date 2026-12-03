@@ -35,6 +35,7 @@
 #include <H5Cpp.h>
 #include <google/protobuf/descriptor.h> // for FieldDescriptor
 
+#include "goby/middleware/log/cf_metadata.h"                  // for Resolver
 #include "goby/middleware/log/hierarchical/protobuf_values.h" // for retrieve_empty_value
 #include "goby/middleware/log/hierarchical/writer.h"          // for Writer, Backend
 #include "goby/util/debug_logger.h"                           // for glog
@@ -92,10 +93,13 @@ class Writer : private log::hierarchical::Backend
 
     /// \param include_descriptors Write fields whose type is from google/protobuf/descriptor.proto (and entries of these types), which are otherwise left out
     /// \param max_buffer_bytes Write out the largest buffered message type when the estimated memory of all buffered messages exceeds this (0: no limit)
+    /// \param cf Source of the "units" and "standard_name" attributes of each dataset
     Writer(const std::string& output_file, bool write_zero_length_dim = true,
            bool use_chunks = false, hsize_t chunk_length = 0, bool use_compression = false,
            int compression_level = 0, bool include_descriptors = false,
-           std::size_t max_buffer_bytes = default_max_buffer_bytes);
+           std::size_t max_buffer_bytes = default_max_buffer_bytes, log::cf::Resolver cf = {});
+
+    const log::cf::Resolver& cf() const { return cf_; }
 
     void add_entry(goby::middleware::HDF5ProtobufEntry entry)
     {
@@ -138,13 +142,17 @@ class Writer : private log::hierarchical::Backend
     void write_enum_attributes(const std::string& group,
                                const google::protobuf::FieldDescriptor* field_desc);
 
+    void write_string_attribute(H5::DataSet& dataset, const std::string& name,
+                                const std::string& value);
+
+    // each returns true if it created the dataset (rather than adding to it)
     template <typename T>
-    void write_vector(const std::string& group, const std::string dataset_name,
+    bool write_vector(const std::string& group, const std::string dataset_name,
                       const std::vector<T>& data, const std::vector<hsize_t>& hs,
                       const T& default_value,
                       T empty_value = log::hierarchical::retrieve_empty_value<T>());
 
-    void write_vector(const std::string& group, const std::string& dataset_name,
+    bool write_vector(const std::string& group, const std::string& dataset_name,
                       const std::vector<std::string>& data, const std::vector<hsize_t>& hs,
                       const std::string& default_value);
 
@@ -190,11 +198,12 @@ class Writer : private log::hierarchical::Backend
     hsize_t chunk_length_;
     bool use_compression_;
     int compression_level_;
+    log::cf::Resolver cf_;
     log::hierarchical::Writer columns_;
 };
 
 template <typename T>
-void Writer::write_vector(const std::string& group, const std::string dataset_name,
+bool Writer::write_vector(const std::string& group, const std::string dataset_name,
                           const std::vector<T>& data, const std::vector<hsize_t>& hs,
                           const T& default_value, T empty_value)
 {
@@ -274,6 +283,7 @@ void Writer::write_vector(const std::string& group, const std::string dataset_na
             dataset.createAttribute(default_value_attr_name, predicate<T>(), att_space);
         att.write(predicate<T>(), &default_value);
     }
+    return !ds_exists;
 }
 } // namespace hdf5
 } // namespace middleware

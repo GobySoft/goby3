@@ -30,7 +30,7 @@
 #include <ostream>                         // for operat...
 #include <regex>
 #include <sstream>
-#include <string>  // for operat...
+#include <string> // for operat...
 #include <unordered_map>
 #include <utility> // for pair
 #include <vector>  // for vector
@@ -42,12 +42,12 @@
 #include "goby/middleware/group.h"                            // for operat...
 #include "goby/middleware/log/dccl_log_plugin.h"              // for DCCLPl...
 #include "goby/middleware/log/json_log_plugin.h"
-#include "goby/middleware/log/log_entry.h"               // for LogEntry
-#include "goby/middleware/log/log_plugin.h"              // for LogPlugin
+#include "goby/middleware/log/log_entry.h"  // for LogEntry
+#include "goby/middleware/log/log_plugin.h" // for LogPlugin
 #include "goby/middleware/log/rules.h"
-#include "goby/middleware/marshalling/interface.h"       // for Marsha...
+#include "goby/middleware/marshalling/interface.h"               // for Marsha...
 #include "goby/middleware/protobuf/log_convert_tool_config.pb.h" // for LogToo...
-#include "goby/util/debug_logger/flex_ostream.h"         // for operat...
+#include "goby/util/debug_logger/flex_ostream.h"                 // for operat...
 
 #ifdef HAS_HDF5
 #include "goby/middleware/log/hdf5/hdf5.h" // for Writer
@@ -123,7 +123,18 @@ class LogTool : public goby::middleware::Application<protobuf::LogConvertToolCon
     {
 #ifdef HAS_HDF5
         if (app_cfg().format() == protobuf::LogConvertToolConfig::HDF5)
+        {
             h5_writer_->write();
+            if (glog.is_verbose())
+            {
+                for (const auto& type : h5_writer_->cf().fields_without_units())
+                {
+                    glog << type.first << ": no 'units' attribute written for";
+                    for (const auto& field : type.second) glog << " " << field;
+                    glog << std::endl;
+                }
+            }
+        }
 
         // need to clear these objects before protobuf shutdown or else we get an invalid pointer error
         h5_writer_.reset();
@@ -266,8 +277,9 @@ goby::apps::middleware::LogTool::LogTool()
                 app_cfg().has_hdf5_chunk_length(), app_cfg().hdf5_chunk_length(),
                 app_cfg().has_hdf5_compression_level(), app_cfg().hdf5_compression_level(),
                 app_cfg().hdf5_include_descriptors(),
-                static_cast<std::size_t>(std::max(0, app_cfg().hdf5_max_buffer_mb())) * 1024 *
-                    1024);
+                static_cast<std::size_t>(std::max(0, app_cfg().hdf5_max_buffer_mb())) * 1024 * 1024,
+                goby::middleware::log::cf::Resolver(app_cfg().cf_message(),
+                                                    app_cfg().cf_variable()));
             break;
 #endif
         default:
@@ -389,8 +401,7 @@ goby::apps::middleware::LogTool::LogTool()
                     case protobuf::LogConvertToolConfig::DEBUG_TEXT:
                         f_out_ << log_entry.scheme() << " | " << log_entry.group() << " | "
                                << log_entry.type() << " | " << time_str(log_entry.timestamp())
-                               << " | "
-                               << "Unable to parse message of " << log_entry.data().size()
+                               << " | " << "Unable to parse message of " << log_entry.data().size()
                                << " bytes. Reason: " << e.what() << '\n';
                         break;
                     case protobuf::LogConvertToolConfig::HDF5:

@@ -68,7 +68,7 @@ goby::middleware::hdf5::GroupFactory::GroupWrapper::fetch_group(std::deque<std::
 goby::middleware::hdf5::Writer::Writer(const std::string& output_file, bool write_zero_length_dim,
                                        bool use_chunks, hsize_t chunk_length, bool use_compression,
                                        int compression_level, bool include_descriptors,
-                                       std::size_t max_buffer_bytes)
+                                       std::size_t max_buffer_bytes, log::cf::Resolver cf)
     : h5file_(output_file, H5F_ACC_TRUNC),
       group_factory_(h5file_),
       write_zero_length_dim_(write_zero_length_dim),
@@ -76,6 +76,7 @@ goby::middleware::hdf5::Writer::Writer(const std::string& output_file, bool writ
       chunk_length_(chunk_length),
       use_compression_(use_compression),
       compression_level_(compression_level),
+      cf_(std::move(cf)),
       columns_(*this, include_descriptors, max_buffer_bytes, use_chunks ? chunk_length : 0)
 {
 }
@@ -90,10 +91,35 @@ void goby::middleware::hdf5::Writer::write_field(const log::hierarchical::Column
         group += "/" + (parent->is_extension() ? parent->full_name() : parent->name());
 
     std::vector<hsize_t> hs(column.dims.begin(), column.dims.end());
-    write_vector(group, column.field->name(), values, hs, default_value);
+    const bool created = write_vector(group, column.field->name(), values, hs, default_value);
 
     if (column.field->cpp_type() == google::protobuf::FieldDescriptor::CPPTYPE_ENUM)
         write_enum_attributes(group, column.field);
+
+    if (created)
+    {
+        auto path = column.parents;
+        path.push_back(column.field);
+        const auto& cf = cf_.variable(column.desc, path);
+        if (!cf.units.empty() || !cf.standard_name.empty())
+        {
+            H5::DataSet dataset =
+                group_factory_.fetch_group(group).openDataSet(column.field->name());
+            write_string_attribute(dataset, "units", cf.units);
+            write_string_attribute(dataset, "standard_name", cf.standard_name);
+        }
+    }
+}
+
+void goby::middleware::hdf5::Writer::write_string_attribute(H5::DataSet& dataset,
+                                                            const std::string& name,
+                                                            const std::string& value)
+{
+    if (value.empty() || dataset.attrExists(name))
+        return;
+    H5::StrType type(H5::PredType::C_S1, value.size() + 1);
+    H5::Attribute attribute = dataset.createAttribute(name, type, H5::DataSpace(H5S_SCALAR));
+    attribute.write(type, value);
 }
 
 void goby::middleware::hdf5::Writer::write_column(const log::hierarchical::Column& column,
@@ -218,12 +244,17 @@ void goby::middleware::hdf5::Writer::write_rows(const MessageCollection& collect
 
     std::vector<hsize_t> hs;
     hs.push_back(utime.size());
-    write_vector(group, "_utime_", utime, hs, (std::uint64_t)0);
+    if (write_vector(group, "_utime_", utime, hs, (std::uint64_t)0))
+    {
+        H5::DataSet dataset = group_factory_.fetch_group(group).openDataSet("_utime_");
+        write_string_attribute(dataset, "units",
+                               std::string("microseconds since ") + log::cf::unix_epoch);
+    }
     write_vector(group, "_datenum_", datenum, hs, (double)0);
     write_vector(group, "_scheme_", scheme, hs, (int)0);
 }
 
-void goby::middleware::hdf5::Writer::write_vector(const std::string& group,
+bool goby::middleware::hdf5::Writer::write_vector(const std::string& group,
                                                   const std::string& dataset_name,
                                                   const std::vector<std::string>& data,
                                                   const std::vector<hsize_t>& hs_outer,
@@ -338,4 +369,5 @@ void goby::middleware::hdf5::Writer::write_vector(const std::string& group,
         const H5std_string& strbuf(default_value);
         att.write(att_datatype, strbuf);
     }
+    return !ds_exists;
 }
