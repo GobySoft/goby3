@@ -1,0 +1,8 @@
+syntax = "proto2";
+
+package goby.test.middleware.protobuf;
+
+message PressureSample
+{
+    optional double pressure = 1;
+}

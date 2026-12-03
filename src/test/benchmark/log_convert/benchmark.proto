@@ -1,0 +1,247 @@
+syntax = "proto2";
+import "dccl/option_extensions.proto";
+
+package goby.test.benchmark.protobuf;
+
+message Vector3
+{
+    optional double x = 1;
+    optional double y = 2;
+    optional double z = 3;
+}
+
+message Quaternion
+{
+    optional double w = 1;
+    optional double x = 2;
+    optional double y = 3;
+    optional double z = 4;
+}
+
+message IMUData
+{
+    optional uint64 time = 1;
+    optional uint32 sequence = 2;
+    optional Vector3 linear_acceleration = 3;
+    optional Vector3 angular_velocity = 4;
+    optional Vector3 magnetic_field = 5;
+    optional float temperature = 6;
+    enum CalibrationState
+    {
+        UNCALIBRATED = 0;
+        PARTIAL = 1;
+        CALIBRATED = 2;
+    }
+    optional CalibrationState calibration = 7;
+}
+
+message Attitude
+{
+    optional uint64 time = 1;
+    optional double heading = 2;
+    optional double pitch = 3;
+    optional double roll = 4;
+    optional Quaternion orientation = 5;
+    optional Vector3 angular_rate = 6;
+    enum Source
+    {
+        IMU = 1;
+        FUSED = 2;
+        COMPASS = 3;
+        GPS_COURSE = 4;
+    }
+    optional Source source = 7;
+}
+
+message NavigationFix
+{
+    optional uint64 time = 1;
+    optional double latitude = 2;
+    optional double longitude = 3;
+    optional double altitude = 4;
+    optional double speed_over_ground = 5;
+    optional double course_over_ground = 6;
+    enum FixType
+    {
+        NO_FIX = 0;
+        FIX_2D = 1;
+        FIX_3D = 2;
+        DGPS = 3;
+        RTK_FLOAT = 4;
+        RTK_FIXED = 5;
+    }
+    optional FixType fix_type = 7;
+    optional float hdop = 8;
+    optional float pdop = 9;
+    message Satellite
+    {
+        optional uint32 prn = 1;
+        optional float elevation = 2;
+        optional float azimuth = 3;
+        optional float snr = 4;
+        optional bool used = 5;
+    }
+    repeated Satellite satellite = 10;
+    optional string device = 11;
+}
+
+message DepthSample
+{
+    optional uint64 time = 1;
+    optional double depth = 2;
+    optional double pressure = 3;
+    optional double temperature = 4;
+    optional double salinity = 5;
+}
+
+message ActuatorCommand
+{
+    optional uint64 time = 1;
+    optional double motor = 2;
+    optional double rudder = 3;
+    optional double port_elevator = 4;
+    optional double stbd_elevator = 5;
+    enum Mode
+    {
+        STOP = 0;
+        MANUAL = 1;
+        HOLD = 2;
+        AUTONOMOUS = 3;
+    }
+    optional Mode mode = 6;
+    optional int32 rpm = 7;
+    optional string controller = 8;
+}
+
+message ProcessHealth
+{
+    optional uint64 time = 1;
+    optional string name = 2;
+    optional uint32 pid = 3;
+    enum State
+    {
+        OK = 1;
+        DEGRADED = 2;
+        FAILED = 3;
+    }
+    optional State state = 4;
+    optional float cpu_percent = 5;
+    optional uint64 memory_bytes = 6;
+    message Thread
+    {
+        optional string name = 1;
+        optional State state = 2;
+        optional uint64 loop_count = 3;
+        optional double last_loop_ms = 4;
+        repeated string error = 5;
+    }
+    repeated Thread thread = 7;
+    repeated string warning = 8;
+}
+
+message SensorSpectrum
+{
+    optional uint64 time = 1;
+    optional string sensor_id = 2;
+    optional double sample_rate = 3;
+    optional string units = 4;
+    repeated float magnitude = 5 [packed = true];
+    repeated int32 saturated_bin = 6;
+}
+
+message MissionReport
+{
+    optional uint64 time = 1;
+    optional string mission_name = 2;
+    enum State
+    {
+        PRE_DEPLOYMENT = 1;
+        IN_MISSION_UNDERWAY = 2;
+        IN_MISSION_DRIFT = 3;
+        RECOVERY = 4;
+        POST_DEPLOYMENT = 5;
+    }
+    optional State state = 3;
+    message Waypoint
+    {
+        optional int32 index = 1;
+        optional double latitude = 2;
+        optional double longitude = 3;
+        optional double depth = 4;
+        optional string task = 5;
+    }
+    repeated Waypoint waypoint = 4;
+    optional int32 active_goal = 5;
+    optional double distance_to_goal = 6;
+    repeated string note = 7;
+}
+
+message SystemEvent
+{
+    optional uint64 time = 1;
+    enum Severity
+    {
+        DEBUG = 1;
+        INFO = 2;
+        WARNING = 3;
+        ERROR = 4;
+    }
+    optional Severity severity = 2;
+    optional string source = 3;
+    optional string text = 4;
+    message KeyValue
+    {
+        optional string key = 1;
+        optional string value = 2;
+    }
+    repeated KeyValue detail = 5;
+}
+
+message VehicleStatus
+{
+    option (dccl.msg) = {
+        id: 124
+        max_bytes: 64
+        codec_version: 4
+    };
+
+    required int32 vehicle_id = 1 [(dccl.field) = { min: 0 max: 255 }];
+    required int32 time_of_day = 2 [(dccl.field) = { min: 0 max: 86400 }];
+    required double latitude = 3
+        [(dccl.field) = { min: -90 max: 90 precision: 6 }];
+    required double longitude = 4
+        [(dccl.field) = { min: -180 max: 180 precision: 6 }];
+    optional double depth = 5
+        [(dccl.field) = { min: 0 max: 100 precision: 1 }];
+    optional double heading = 6
+        [(dccl.field) = { min: 0 max: 360 precision: 1 }];
+    optional double speed = 7
+        [(dccl.field) = { min: 0 max: 10 precision: 1 }];
+    optional int32 battery_percent = 8 [(dccl.field) = { min: 0 max: 100 }];
+    optional ActuatorCommand.Mode mode = 9;
+    repeated int32 error_code = 10
+        [(dccl.field) = { min: 0 max: 63 max_repeat: 5 }];
+}
+
+message TaskPacket
+{
+    option (dccl.msg) = {
+        id: 125
+        max_bytes: 128
+        codec_version: 4
+    };
+
+    required int32 vehicle_id = 1 [(dccl.field) = { min: 0 max: 255 }];
+    required int32 start_time_of_day = 2
+        [(dccl.field) = { min: 0 max: 86400 }];
+    message Measurement
+    {
+        required double depth = 1
+            [(dccl.field) = { min: 0 max: 100 precision: 1 }];
+        required double temperature = 2
+            [(dccl.field) = { min: -5 max: 40 precision: 2 }];
+        optional double salinity = 3
+            [(dccl.field) = { min: 0 max: 45 precision: 1 }];
+    }
+    repeated Measurement measurement = 3 [(dccl.field) = { max_repeat: 10 }];
+}

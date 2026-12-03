@@ -1,0 +1,501 @@
+{
+ "meta": {
+  "date": "2026-12-02T07:29:24+00:00",
+  "goby": {
+   "build/bin/goby (RelWithDebInfo)": "3.7.0+23+g8590ca95-dirty"
+  },
+  "direct": false,
+  "label": "log-convert-benchmark/3.0 on an x86-64 laptop shared with other jobs (wall times varied up to 2x between runs); logs from goby_benchmark_log_generator --size_mb 200 and --size_mb 800, default seed; --memory-max 7G",
+  "machine": "x86_64",
+  "system": "Linux-7.0.0-43-generic-x86_64-with-glibc2.43",
+  "cpus": 8,
+  "cpu": "Intel(R) Core(TM) i7-8565U CPU @ 1.80GHz",
+  "mem_total_mb": 14863
+ },
+ "results": [
+  {
+   "goby": "build/bin/goby",
+   "input": "synthetic_200MB.goby",
+   "input_bytes": 200128187,
+   "case": "debug_text",
+   "args": [
+    "--format",
+    "DEBUG_TEXT"
+   ],
+   "ok": true,
+   "failure": null,
+   "output_bytes": 730859492,
+   "repeat": 1,
+   "wall_s": 57.219,
+   "user_s": 50.257,
+   "sys_s": 4.283,
+   "max_rss_mb": 33.3,
+   "runs": [
+    {
+     "wall_s": 57.219,
+     "user_s": 50.257,
+     "sys_s": 4.283,
+     "max_rss_mb": 33.3,
+     "returncode": 0,
+     "failure": null
+    }
+   ]
+  },
+  {
+   "goby": "build/bin/goby",
+   "input": "synthetic_200MB.goby",
+   "input_bytes": 200128187,
+   "case": "debug_text_regex",
+   "args": [
+    "--format",
+    "DEBUG_TEXT",
+    "--type_regex",
+    ".*",
+    "--group_regex",
+    ".*",
+    "--exclude_type_regex",
+    "x^",
+    "--exclude_group_regex",
+    "x^"
+   ],
+   "ok": true,
+   "failure": null,
+   "output_bytes": 730859492,
+   "repeat": 1,
+   "wall_s": 78.521,
+   "user_s": 54.559,
+   "sys_s": 4.729,
+   "max_rss_mb": 33.8,
+   "runs": [
+    {
+     "wall_s": 78.521,
+     "user_s": 54.559,
+     "sys_s": 4.729,
+     "max_rss_mb": 33.8,
+     "returncode": 0,
+     "failure": null
+    }
+   ]
+  },
+  {
+   "goby": "build/bin/goby",
+   "input": "synthetic_200MB.goby",
+   "input_bytes": 200128187,
+   "case": "json",
+   "args": [
+    "--format",
+    "JSON"
+   ],
+   "ok": true,
+   "failure": null,
+   "output_bytes": 696064055,
+   "repeat": 1,
+   "wall_s": 90.716,
+   "user_s": 85.646,
+   "sys_s": 4.527,
+   "max_rss_mb": 37.2,
+   "runs": [
+    {
+     "wall_s": 90.716,
+     "user_s": 85.646,
+     "sys_s": 4.527,
+     "max_rss_mb": 37.2,
+     "returncode": 0,
+     "failure": null
+    }
+   ]
+  },
+  {
+   "goby": "build/bin/goby",
+   "input": "synthetic_200MB.goby",
+   "input_bytes": 200128187,
+   "case": "hdf5",
+   "args": [
+    "--format",
+    "HDF5"
+   ],
+   "ok": true,
+   "failure": null,
+   "output_bytes": 215769495,
+   "repeat": 1,
+   "wall_s": 15.455,
+   "user_s": 14.116,
+   "sys_s": 0.888,
+   "max_rss_mb": 847.0,
+   "runs": [
+    {
+     "wall_s": 15.455,
+     "user_s": 14.116,
+     "sys_s": 0.888,
+     "max_rss_mb": 847.0,
+     "returncode": 0,
+     "failure": null
+    }
+   ]
+  },
+  {
+   "goby": "build/bin/goby",
+   "input": "synthetic_200MB.goby",
+   "input_bytes": 200128187,
+   "case": "hdf5_chunk100",
+   "args": [
+    "--format",
+    "HDF5",
+    "--hdf5_chunk_length",
+    "100"
+   ],
+   "ok": true,
+   "failure": null,
+   "output_bytes": 470463768,
+   "repeat": 1,
+   "wall_s": 21.368,
+   "user_s": 19.457,
+   "sys_s": 1.407,
+   "max_rss_mb": 142.2,
+   "runs": [
+    {
+     "wall_s": 21.368,
+     "user_s": 19.457,
+     "sys_s": 1.407,
+     "max_rss_mb": 142.2,
+     "returncode": 0,
+     "failure": null
+    }
+   ]
+  },
+  {
+   "goby": "build/bin/goby",
+   "input": "synthetic_200MB.goby",
+   "input_bytes": 200128187,
+   "case": "hdf5_chunk1000",
+   "args": [
+    "--format",
+    "HDF5",
+    "--hdf5_chunk_length",
+    "1000"
+   ],
+   "ok": true,
+   "failure": null,
+   "output_bytes": 543058996,
+   "repeat": 1,
+   "wall_s": 13.553,
+   "user_s": 12.715,
+   "sys_s": 0.707,
+   "max_rss_mb": 327.1,
+   "runs": [
+    {
+     "wall_s": 13.553,
+     "user_s": 12.715,
+     "sys_s": 0.707,
+     "max_rss_mb": 327.1,
+     "returncode": 0,
+     "failure": null
+    }
+   ]
+  },
+  {
+   "goby": "build/bin/goby",
+   "input": "synthetic_200MB.goby",
+   "input_bytes": 200128187,
+   "case": "hdf5_chunk10000",
+   "args": [
+    "--format",
+    "HDF5",
+    "--hdf5_chunk_length",
+    "10000"
+   ],
+   "ok": true,
+   "failure": null,
+   "output_bytes": 249011107,
+   "repeat": 1,
+   "wall_s": 20.261,
+   "user_s": 18.978,
+   "sys_s": 0.838,
+   "max_rss_mb": 489.8,
+   "runs": [
+    {
+     "wall_s": 20.261,
+     "user_s": 18.978,
+     "sys_s": 0.838,
+     "max_rss_mb": 489.8,
+     "returncode": 0,
+     "failure": null
+    }
+   ]
+  },
+  {
+   "goby": "build/bin/goby",
+   "input": "synthetic_200MB.goby",
+   "input_bytes": 200128187,
+   "case": "hdf5_chunk10000_gzip1",
+   "args": [
+    "--format",
+    "HDF5",
+    "--hdf5_chunk_length",
+    "10000",
+    "--hdf5_compression_level",
+    "1"
+   ],
+   "ok": true,
+   "failure": null,
+   "output_bytes": 181964459,
+   "repeat": 1,
+   "wall_s": 24.069,
+   "user_s": 22.987,
+   "sys_s": 0.896,
+   "max_rss_mb": 489.2,
+   "runs": [
+    {
+     "wall_s": 24.069,
+     "user_s": 22.987,
+     "sys_s": 0.896,
+     "max_rss_mb": 489.2,
+     "returncode": 0,
+     "failure": null
+    }
+   ]
+  },
+  {
+   "goby": "build/bin/goby",
+   "input": "synthetic_800MB.goby",
+   "input_bytes": 800061165,
+   "case": "debug_text",
+   "args": [
+    "--format",
+    "DEBUG_TEXT"
+   ],
+   "ok": true,
+   "failure": null,
+   "output_bytes": 2920721095,
+   "repeat": 1,
+   "wall_s": 284.133,
+   "user_s": 261.558,
+   "sys_s": 21.506,
+   "max_rss_mb": 36.1,
+   "runs": [
+    {
+     "wall_s": 284.133,
+     "user_s": 261.558,
+     "sys_s": 21.506,
+     "max_rss_mb": 36.1,
+     "returncode": 0,
+     "failure": null
+    }
+   ]
+  },
+  {
+   "goby": "build/bin/goby",
+   "input": "synthetic_800MB.goby",
+   "input_bytes": 800061165,
+   "case": "debug_text_regex",
+   "args": [
+    "--format",
+    "DEBUG_TEXT",
+    "--type_regex",
+    ".*",
+    "--group_regex",
+    ".*",
+    "--exclude_type_regex",
+    "x^",
+    "--exclude_group_regex",
+    "x^"
+   ],
+   "ok": true,
+   "failure": null,
+   "output_bytes": 2920721095,
+   "repeat": 1,
+   "wall_s": 270.048,
+   "user_s": 249.902,
+   "sys_s": 19.11,
+   "max_rss_mb": 36.1,
+   "runs": [
+    {
+     "wall_s": 270.048,
+     "user_s": 249.902,
+     "sys_s": 19.11,
+     "max_rss_mb": 36.1,
+     "returncode": 0,
+     "failure": null
+    }
+   ]
+  },
+  {
+   "goby": "build/bin/goby",
+   "input": "synthetic_800MB.goby",
+   "input_bytes": 800061165,
+   "case": "json",
+   "args": [
+    "--format",
+    "JSON"
+   ],
+   "ok": true,
+   "failure": null,
+   "output_bytes": 2781520372,
+   "repeat": 1,
+   "wall_s": 612.97,
+   "user_s": 576.976,
+   "sys_s": 32.465,
+   "max_rss_mb": 37.2,
+   "runs": [
+    {
+     "wall_s": 612.97,
+     "user_s": 576.976,
+     "sys_s": 32.465,
+     "max_rss_mb": 37.2,
+     "returncode": 0,
+     "failure": null
+    }
+   ]
+  },
+  {
+   "goby": "build/bin/goby",
+   "input": "synthetic_800MB.goby",
+   "input_bytes": 800061165,
+   "case": "hdf5",
+   "args": [
+    "--format",
+    "HDF5"
+   ],
+   "ok": true,
+   "failure": null,
+   "output_bytes": 866913265,
+   "repeat": 1,
+   "wall_s": 75.827,
+   "user_s": 71.039,
+   "sys_s": 4.436,
+   "max_rss_mb": 3243.5,
+   "runs": [
+    {
+     "wall_s": 75.827,
+     "user_s": 71.039,
+     "sys_s": 4.436,
+     "max_rss_mb": 3243.5,
+     "returncode": 0,
+     "failure": null
+    }
+   ]
+  },
+  {
+   "goby": "build/bin/goby",
+   "input": "synthetic_800MB.goby",
+   "input_bytes": 800061165,
+   "case": "hdf5_chunk100",
+   "args": [
+    "--format",
+    "HDF5",
+    "--hdf5_chunk_length",
+    "100"
+   ],
+   "ok": true,
+   "failure": null,
+   "output_bytes": 1835968776,
+   "repeat": 1,
+   "wall_s": 119.177,
+   "user_s": 111.356,
+   "sys_s": 6.871,
+   "max_rss_mb": 150.3,
+   "runs": [
+    {
+     "wall_s": 119.177,
+     "user_s": 111.356,
+     "sys_s": 6.871,
+     "max_rss_mb": 150.3,
+     "returncode": 0,
+     "failure": null
+    }
+   ]
+  },
+  {
+   "goby": "build/bin/goby",
+   "input": "synthetic_800MB.goby",
+   "input_bytes": 800061165,
+   "case": "hdf5_chunk1000",
+   "args": [
+    "--format",
+    "HDF5",
+    "--hdf5_chunk_length",
+    "1000"
+   ],
+   "ok": true,
+   "failure": null,
+   "output_bytes": 1912337582,
+   "repeat": 1,
+   "wall_s": 93.158,
+   "user_s": 87.957,
+   "sys_s": 4.112,
+   "max_rss_mb": 903.9,
+   "runs": [
+    {
+     "wall_s": 93.158,
+     "user_s": 87.957,
+     "sys_s": 4.112,
+     "max_rss_mb": 903.9,
+     "returncode": 0,
+     "failure": null
+    }
+   ]
+  },
+  {
+   "goby": "build/bin/goby",
+   "input": "synthetic_800MB.goby",
+   "input_bytes": 800061165,
+   "case": "hdf5_chunk10000",
+   "args": [
+    "--format",
+    "HDF5",
+    "--hdf5_chunk_length",
+    "10000"
+   ],
+   "ok": true,
+   "failure": null,
+   "output_bytes": 1376822597,
+   "repeat": 1,
+   "wall_s": 82.426,
+   "user_s": 78.126,
+   "sys_s": 3.331,
+   "max_rss_mb": 1492.9,
+   "runs": [
+    {
+     "wall_s": 82.426,
+     "user_s": 78.126,
+     "sys_s": 3.331,
+     "max_rss_mb": 1492.9,
+     "returncode": 0,
+     "failure": null
+    }
+   ]
+  },
+  {
+   "goby": "build/bin/goby",
+   "input": "synthetic_800MB.goby",
+   "input_bytes": 800061165,
+   "case": "hdf5_chunk10000_gzip1",
+   "args": [
+    "--format",
+    "HDF5",
+    "--hdf5_chunk_length",
+    "10000",
+    "--hdf5_compression_level",
+    "1"
+   ],
+   "ok": true,
+   "failure": null,
+   "output_bytes": 683893417,
+   "repeat": 1,
+   "wall_s": 98.225,
+   "user_s": 94.418,
+   "sys_s": 3.023,
+   "max_rss_mb": 1503.4,
+   "runs": [
+    {
+     "wall_s": 98.225,
+     "user_s": 94.418,
+     "sys_s": 3.023,
+     "max_rss_mb": 1503.4,
+     "returncode": 0,
+     "failure": null
+    }
+   ]
+  }
+ ]
+}

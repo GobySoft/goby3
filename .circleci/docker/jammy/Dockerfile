@@ -1,7 +1,7 @@
 # Build targets:
-#   base (amd64): docker build -f .circleci/docker/resolute/Dockerfile --build-arg TARGET_ARCH=amd64 -t gobysoft/goby3-ubuntu-build-base:22.04.N .
-#   arm64:        docker build -f .circleci/docker/resolute/Dockerfile --build-arg TARGET_ARCH=arm64 -t gobysoft/goby3-ubuntu-build-arm64:22.04.N .
-#   armhf:        docker build -f .circleci/docker/resolute/Dockerfile --build-arg TARGET_ARCH=armhf -t gobysoft/goby3-ubuntu-build-armhf:22.04.N .
+#   base (amd64): docker build -f .circleci/docker/jammy/Dockerfile --build-arg TARGET_ARCH=amd64 -t gobysoft/goby3-ubuntu-build-base:22.04.N .
+#   arm64:        docker build -f .circleci/docker/jammy/Dockerfile --build-arg TARGET_ARCH=arm64 -t gobysoft/goby3-ubuntu-build-arm64:22.04.N .
+#   armhf:        docker build -f .circleci/docker/jammy/Dockerfile --build-arg TARGET_ARCH=armhf -t gobysoft/goby3-ubuntu-build-armhf:22.04.N .
 FROM gobysoft/ubuntu-build-base:22.04.1
 
 ARG TARGET_ARCH=amd64
@@ -12,11 +12,15 @@ SHELL ["/bin/bash", "-c"]
 
 ENV DEBIAN_FRONTEND=noninteractive
 
-RUN apt-get update && apt-get -y install dirmngr wget && \
+RUN apt-get update && apt-get -y install dirmngr wget curl gnupg && \
     export GOBYSOFT_SIGNING_KEY=19478082E2F8D3FE && \
     install -d -m 0755 /etc/apt/keyrings && \
     gpg --keyserver keyserver.ubuntu.com --recv-keys ${GOBYSOFT_SIGNING_KEY} && gpg --export ${GOBYSOFT_SIGNING_KEY} >/etc/apt/keyrings/gobysoft.gpg && \
     echo "deb [signed-by=/etc/apt/keyrings/gobysoft.gpg] http://packages.gobysoft.org/$(. /etc/os-release; echo "$ID")/release/ $(. /etc/os-release; echo "$VERSION_CODENAME")/" >/etc/apt/sources.list.d/gobysoft_release.list
+
+# Eclipse publishes Zenoh rather than the distributions: one flat repository for every release
+RUN curl -fsSL https://download.eclipse.org/zenoh/debian-repo/zenoh-public-key | gpg --dearmor -o /etc/apt/keyrings/zenoh.gpg && \
+    echo "deb [signed-by=/etc/apt/keyrings/zenoh.gpg] https://download.eclipse.org/zenoh/debian-repo/ /" >/etc/apt/sources.list.d/eclipse_zenoh.list
 
 # Clone the Debian packaging project and install the dependencies it declares
 RUN git clone \
@@ -32,4 +36,5 @@ RUN apt-get update && \
         echo "Unsupported TARGET_ARCH: ${TARGET_ARCH}. Expected one of: amd64, arm64, armhf." >&2; \
         exit 1 ;; \
     esac && \
+    apt-get -y install ccache libdccl5-dev:${TARGET_ARCH} dccl5-compiler && \
     rm -rf /var/lib/apt/lists/*

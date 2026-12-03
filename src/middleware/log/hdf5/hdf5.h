@@ -30,12 +30,15 @@
 #include <map>       // for map, multimap
 #include <memory>    // for shared_ptr
 #include <string>    // for string
+#include <unordered_map> // for unordered_map
 #include <utility>   // for move
 #include <vector>    // for vector
 
 #include <H5Cpp.h>
 #include <google/protobuf/descriptor.h> // for FieldDescriptor
 #include <google/protobuf/message.h>    // for Message, Reflection
+
+#include "goby/util/debug_logger.h" // for glog
 
 #include "hdf5_predicate.h"       // for predicate
 #include "hdf5_protobuf_values.h" // for PBMeta, retrieve_default_value
@@ -48,6 +51,22 @@ struct HDF5ProtobufEntry;
 
 namespace hdf5
 {
+struct MessageShape;
+
+// largest repeat count and string length seen for one field
+struct FieldShape
+{
+    int max_size{0};
+    std::size_t max_length{0};
+    std::unique_ptr<MessageShape> sub;
+};
+
+// indexed as Writer::TypeInfo::shaped_fields
+struct MessageShape
+{
+    std::vector<FieldShape> fields;
+};
+
 struct MessageCollection
 {
     MessageCollection(std::string n, std::string parent_group)
@@ -59,6 +78,20 @@ struct MessageCollection
 
     // time -> ProtobufEntry
     std::multimap<std::uint64_t, HDF5ProtobufEntry> entries;
+
+    // estimate of the memory held by the entries and of the largest dataset buffer write_message_collection() will allocate for them
+    MessageShape shape;
+    std::size_t entry_bytes{0};
+    std::size_t row_bytes{0};
+    std::size_t estimated_bytes() const { return entry_bytes + entries.size() * row_bytes; }
+
+    void clear()
+    {
+        entries.clear();
+        shape = MessageShape();
+        entry_bytes = 0;
+        row_bytes = 0;
+    }
 };
 
 struct Channel
@@ -67,8 +100,7 @@ struct Channel
     std::string name;
     std::string group;
 
-    // returns number of messages in the collection
-    size_t add_message(const goby::middleware::HDF5ProtobufEntry& entry);
+    MessageCollection& add_message(goby::middleware::HDF5ProtobufEntry entry);
 
     // message name -> hdf5::Message
     std::map<std::string, MessageCollection> entries;
@@ -104,12 +136,20 @@ class GroupFactory
     GroupWrapper root_group_;
 };
 
+/// \brief True for the messages of google/protobuf/descriptor.proto (FileDescriptorProto, DescriptorProto, ...)
+bool is_descriptor_type(const google::protobuf::Descriptor* desc);
+
 class Writer
 {
   public:
+    static constexpr std::size_t default_max_buffer_bytes{32 * 1024 * 1024};
+
+    /// \param include_descriptors Write fields whose type is from google/protobuf/descriptor.proto (and entries of these types), which are otherwise left out
+    /// \param max_buffer_bytes Write out the largest buffered message type when the estimated memory of all buffered messages exceeds this (0: no limit)
     Writer(const std::string& output_file, bool write_zero_length_dim = true,
            bool use_chunks = false, hsize_t chunk_length = 0, bool use_compression = false,
-           int compression_level = 0);
+           int compression_level = 0, bool include_descriptors = false,
+           std::size_t max_buffer_bytes = default_max_buffer_bytes);
 
     void add_entry(goby::middleware::HDF5ProtobufEntry entry);
 
@@ -117,9 +157,46 @@ class Writer
 
   private:
     void write_channel(const goby::middleware::hdf5::Channel& channel);
-    void write_channel_chunk_and_clear(goby::middleware::hdf5::Channel& channel);
+    void flush_collection(goby::middleware::hdf5::MessageCollection& message_collection);
+    void flush_largest_collections();
     void
     write_message_collection(const goby::middleware::hdf5::MessageCollection& message_collection);
+
+    bool omit_field(const google::protobuf::FieldDescriptor* field_desc) const
+    {
+        return field_desc->cpp_type() == google::protobuf::FieldDescriptor::CPPTYPE_MESSAGE &&
+               !include_descriptors_ && is_descriptor_type(field_desc->message_type());
+    }
+
+    struct TypeInfo
+    {
+        // fields followed by extensions from the generated and user pools
+        std::vector<const google::protobuf::FieldDescriptor*> fields;
+        // the repeated, string and message fields that are written, and each field's index in it (or -1)
+        std::vector<const google::protobuf::FieldDescriptor*> shaped_fields;
+        std::vector<int> shape_index;
+        std::size_t object_bytes{0};
+        enum
+        {
+            Unknown,
+            No,
+            Yes
+        } may_hold_descriptors{Unknown};
+        std::size_t unshaped_row_bytes{0};
+        bool unshaped_row_bytes_known{false};
+    };
+    TypeInfo& type_info(const google::protobuf::Descriptor* desc);
+
+    bool may_hold_descriptors(const google::protobuf::Descriptor* desc);
+    void strip_descriptors(google::protobuf::Message& msg);
+
+    void update_estimate(goby::middleware::hdf5::MessageCollection& message_collection,
+                         const google::protobuf::Message& msg);
+    std::size_t update_shape(const google::protobuf::Message& msg,
+                             goby::middleware::hdf5::MessageShape& shape, bool& shape_changed);
+    std::size_t largest_dataset_row_bytes(const google::protobuf::Descriptor* desc,
+                                          const goby::middleware::hdf5::MessageShape* shape,
+                                          int depth);
     void write_time(const std::string& group,
                     const goby::middleware::hdf5::MessageCollection& message_collection);
     void write_scheme(const std::string& group,
@@ -152,6 +229,32 @@ class Writer
                       const std::vector<std::string>& data, const std::vector<hsize_t>& hs,
                       const std::string& default_value);
 
+    // HDF5 stores whole chunks: inner dimensions get up to 1/8 headroom, as a dataset written in
+    // parts may widen; rows are chunk_length, or without one about 64 KiB per chunk, but no more
+    // than the rows written now, as a collection may be written early with fewer
+    void set_chunk_dimensions(std::vector<hsize_t>& chunkhs, std::size_t element_bytes) const
+    {
+        std::size_t row_bytes = element_bytes;
+        for (auto it = chunkhs.begin() + 1, end = chunkhs.end(); it != end; ++it)
+        {
+            hsize_t step = 1;
+            while (step * 16 <= *it) step *= 2;
+            *it = std::max<hsize_t>(1, (*it + step - 1) / step * step);
+            row_bytes *= *it;
+        }
+
+        auto& rows = chunkhs.front();
+        if (use_chunks_)
+        {
+            rows = std::max<hsize_t>(1, std::min<hsize_t>(chunk_length_, rows));
+        }
+        else
+        {
+            constexpr std::size_t target_chunk_bytes = 64 * 1024;
+            rows = std::max<hsize_t>(1, std::min<hsize_t>(rows, target_chunk_bytes / row_bytes));
+        }
+    }
+
     std::string dim_str(const std::vector<hsize_t>& hs)
     {
         std::string d;
@@ -170,7 +273,13 @@ class Writer
     hsize_t chunk_length_;
     bool use_compression_;
     int compression_level_;
+    bool include_descriptors_;
+    std::size_t max_buffer_bytes_;
+    std::size_t buffered_bytes_{0};
     bool final_write_;
+
+    // element references stay valid as the map grows
+    std::unordered_map<const google::protobuf::Descriptor*, TypeInfo> type_info_;
 };
 
 template <typename T>
@@ -249,27 +358,19 @@ void Writer::write_vector(const std::string& group, const std::string dataset_na
     bool ds_exists = grp.exists(dataset_name);
     if (!ds_exists)
     {
-        if (use_chunks_ && !final_write_)
+        if (!final_write_)
         {
             // all dimensions may change
             for (auto& m : maxhs) m = H5S_UNLIMITED;
             auto chunkhs = hs;
-            chunkhs.front() = chunk_length_;
-
-            // set all chunk dimensions to at least 1
-            for (auto& s : chunkhs)
-            {
-                if (s == 0)
-                    s = 1;
-            }
+            set_chunk_dimensions(chunkhs, sizeof(T));
 
             glog.is_debug2() && glog << "Setting chunks to " << dim_str(chunkhs) << std::endl;
             prop.setChunk(chunkhs.size(), chunkhs.data());
             prop.setFillValue(predicate<T>(), &empty_value);
-            if (use_compression_)
+            if (use_compression_ && use_chunks_)
                 prop.setDeflate(compression_level_);
         }
-        
     }
 
     if (data.size() || write_zero_length_dim_)

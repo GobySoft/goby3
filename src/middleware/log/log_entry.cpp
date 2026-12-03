@@ -41,58 +41,86 @@ enum VersionFeatures
     VERSION_ADD_TIMESTAMP = 3
 };
 
+using goby::middleware::log::LogContext;
 using goby::middleware::log::LogEntry;
 
-std::map<int, boost::bimap<std::string, goby::middleware::log::uint<LogEntry::group_bytes_>::type>>
-    LogEntry::groups_;
-std::map<int, boost::bimap<std::string, goby::middleware::log::uint<LogEntry::type_bytes_>::type>>
-    LogEntry::types_;
-
-std::map<int, std::function<void(const std::string& type)>> LogEntry::new_type_hook;
-std::map<int, std::function<void(const goby::middleware::Group& group)>> LogEntry::new_group_hook;
-
-std::map<goby::middleware::log::LogFilter,
-         std::function<void(const std::vector<unsigned char>& data)>>
-    LogEntry::filter_hook;
-
-goby::middleware::log::uint<LogEntry::group_bytes_>::type LogEntry::group_index_(1);
-goby::middleware::log::uint<LogEntry::type_bytes_>::type LogEntry::type_index_(1);
-
-goby::middleware::log::uint<LogEntry::version_bytes_>::type
-    LogEntry::version_(LogEntry::invalid_version);
-
-int LogEntry::current_version_(LogEntry::compiled_current_version);
-
-void LogEntry::parse_version(std::istream* s)
+LogContext& LogContext::default_context()
 {
-    version_ = read_one<uint<version_bytes_>::type>(s);
+    static LogContext ctx;
+    return ctx;
+}
+
+void LogContext::reset()
+{
+    groups_.clear();
+    types_.clear();
+    new_type_hook.clear();
+    new_group_hook.clear();
+    filter_hook.clear();
+    read_indexes_.clear();
+    read_indexes_filter_count_ = 0;
+
+    group_index_ = 1;
+    type_index_ = 1;
+    version_ = LogEntry::invalid_version;
+    current_version_ = LogEntry::compiled_current_version;
+    writing_timestamp_ = {};
+}
+
+int& LogEntry::current_version_(LogContext::default_context().current_version_);
+goby::middleware::log::uint<LogEntry::version_bytes_>::type&
+    LogEntry::version_(LogContext::default_context().version_);
+std::map<int, std::function<void(const std::string& type)>>&
+    LogEntry::new_type_hook(LogContext::default_context().new_type_hook);
+std::map<int, std::function<void(const goby::middleware::Group& group)>>&
+    LogEntry::new_group_hook(LogContext::default_context().new_group_hook);
+std::map<goby::middleware::log::LogFilter,
+         std::function<void(const std::vector<unsigned char>& data)>>&
+    LogEntry::filter_hook(LogContext::default_context().filter_hook);
+
+void LogEntry::set_current_version(uint<version_bytes_>::type version)
+{
+    LogContext::default_context().set_current_version(version);
+}
+
+void LogEntry::reset() { LogContext::default_context().reset(); }
+
+void LogEntry::parse_version(std::istream* s) { parse_version(s, LogContext::default_context()); }
+
+void LogEntry::parse(std::istream* s) { parse(s, LogContext::default_context()); }
+
+void LogEntry::serialize(std::ostream* s) const { serialize(s, LogContext::default_context()); }
+
+void LogEntry::parse_version(std::istream* s, LogContext& ctx)
+{
+    ctx.version_ = read_one<uint<version_bytes_>::type>(s);
 
     // Original file format didn't have a version, so "GB" would be the version bytes
     // (first two characters of the magic word)
-    if (version_ == string_to_netint<decltype(version_)>(magic_))
+    if (ctx.version_ == string_to_netint<decltype(ctx.version_)>(magic_))
     {
-        version_ = 1;
+        ctx.version_ = 1;
         // rewind
         s->seekg(s->tellg() - std::streamoff(version_bytes_));
     }
-    else if (version_ > current_version_)
+    else if (ctx.version_ > ctx.current_version_)
     {
-        glog.is_warn() && glog << "Version 0x" << std::hex << version_
+        glog.is_warn() && glog << "Version 0x" << std::hex << ctx.version_
                                << " is invalid. Will try to read file using current version ("
-                               << std::dec << current_version_ << ")" << std::endl;
-        version_ = current_version_;
+                               << std::dec << ctx.current_version_ << ")" << std::endl;
+        ctx.version_ = ctx.current_version_;
     }
 
-    glog.is_debug1() && glog << "File version is " << version_ << std::endl;
+    glog.is_debug1() && glog << "File version is " << ctx.version_ << std::endl;
 }
 
-void LogEntry::parse(std::istream* s)
+void LogEntry::parse(std::istream* s, LogContext& ctx)
 {
     using namespace goby::util::logger;
     using goby::glog;
 
-    if (version_ == invalid_version)
-        parse_version(s);
+    if (ctx.version_ == invalid_version)
+        parse_version(s, ctx);
 
     auto old_except_mask = s->exceptions();
     s->exceptions(std::ios::failbit | std::ios::badbit | std::ios::eofbit);
@@ -102,7 +130,8 @@ void LogEntry::parse(std::istream* s)
     uint<scheme_bytes_>::type scheme(0);
 
     bool filter_matched = false;
-    do {
+    do
+    {
         char next_char = s->peek();
         if (next_char != magic_[0])
         {
@@ -141,7 +170,7 @@ void LogEntry::parse(std::istream* s)
 
         auto size(read_one<uint<size_bytes_>::type>(s, &crc));
         decltype(size) fixed_field_size = scheme_bytes_ + group_bytes_ + type_bytes_ + crc_bytes_;
-        if (version_ >= VERSION_ADD_TIMESTAMP)
+        if (ctx.version_ >= VERSION_ADD_TIMESTAMP)
             fixed_field_size += timestamp_bytes_;
 
         if (size < fixed_field_size)
@@ -153,32 +182,52 @@ void LogEntry::parse(std::istream* s)
         glog.is(DEBUG2) && glog << "Reading entry of " << size << " bytes (" << data_size
                                 << " bytes data)" << std::endl;
 
-        scheme = read_one<uint<scheme_bytes_>::type>(s, &crc);
-        auto group_index(read_one<uint<group_bytes_>::type>(s, &crc));
-        auto type_index(read_one<uint<type_bytes_>::type>(s, &crc));
-        if (version_ >= VERSION_ADD_TIMESTAMP)
+        constexpr int header_bytes = scheme_bytes_ + group_bytes_ + type_bytes_ + timestamp_bytes_;
+        unsigned char header[header_bytes];
+        const int read_header_bytes = (ctx.version_ >= VERSION_ADD_TIMESTAMP)
+                                          ? header_bytes
+                                          : header_bytes - timestamp_bytes_;
+        s->read(reinterpret_cast<char*>(header), read_header_bytes);
+        crc.process_bytes(header, read_header_bytes);
+
+        auto netint = [](const unsigned char* bytes, int size)
         {
-            auto timestamp(read_one<uint<timestamp_bytes_>::type>(s, &crc));
+            std::uint64_t u = 0;
+            for (int i = 0; i < size; ++i) u = (u << 8) | bytes[i];
+            return u;
+        };
+        scheme = netint(header, scheme_bytes_);
+        auto group_index =
+            static_cast<uint<group_bytes_>::type>(netint(header + scheme_bytes_, group_bytes_));
+        auto type_index = static_cast<uint<type_bytes_>::type>(
+            netint(header + scheme_bytes_ + group_bytes_, type_bytes_));
+        if (ctx.version_ >= VERSION_ADD_TIMESTAMP)
+        {
+            auto timestamp =
+                netint(header + scheme_bytes_ + group_bytes_ + type_bytes_, timestamp_bytes_);
             glog.is(DEBUG2) && glog << "Timestamp: " << timestamp << " microseconds" << std::endl;
             timestamp_ = goby::time::convert<decltype(timestamp_)>(
                 timestamp * boost::units::si::micro * boost::units::si::seconds);
         }
 
-        auto data_start_pos = s->tellg();
+        // bytes read since the start of the data, to seek back without tellg(), which costs a system call
+        std::streamoff data_bytes_read = 0;
         try
         {
             data_.resize(data_size);
             s->read(reinterpret_cast<char*>(data_.data()), data_size);
+            data_bytes_read = data_size;
 
             crc.process_bytes(data_.data(), data_.size());
 
             auto calculated_crc = crc.checksum();
             auto given_crc(read_one<uint<crc_bytes_>::type>(s));
+            data_bytes_read += crc_bytes_;
 
             if (calculated_crc != given_crc)
             {
                 // return to where we started reading data as the size might have been corrupt
-                s->seekg(data_start_pos);
+                s->seekg(-data_bytes_read, std::ios::cur);
                 data_.clear();
                 throw(
                     log::LogException("Invalid CRC on packet: given: " + std::to_string(given_crc) +
@@ -187,19 +236,23 @@ void LogEntry::parse(std::istream* s)
         }
         catch (std::ios_base::failure& e)
         {
+            data_bytes_read += s->gcount();
             // clear EOF, etc.
             s->clear();
             // return to where data reading starting in case size was corrupted
-            s->seekg(data_start_pos);
+            s->seekg(-data_bytes_read, std::ios::cur);
             throw(log::LogException("Failed to read " + std::to_string(size) + " bytes of data (" +
                                     e.what() +
                                     "); seeking back to start of data read in hopes "
                                     "of finding valid next message."));
         }
 
+        if (scheme == scheme_group_index_ || scheme == scheme_type_index_)
+            ctx.read_indexes_.clear();
+
         if (scheme == scheme_group_index_)
         {
-            if (version_ < VERSION_ADD_SCHEME_TO_GROUP_TYPE_MAPPING)
+            if (ctx.version_ < VERSION_ADD_SCHEME_TO_GROUP_TYPE_MAPPING)
             {
                 std::string group(data_.begin(), data_.end());
 
@@ -208,7 +261,7 @@ void LogEntry::parse(std::istream* s)
                 glog.is(DEBUG1) && glog << "Mapping group [" << group
                                         << "] to index: " << group_index << std::endl;
 
-                groups_[legacy_scheme].left.insert({group, group_index});
+                ctx.groups_[legacy_scheme].left.insert({group, group_index});
             }
             else
             {
@@ -218,21 +271,21 @@ void LogEntry::parse(std::istream* s)
                 std::string group(data_.begin() + scheme_bytes_, data_.end());
                 glog.is(DEBUG1) && glog << "For scheme [" << group_scheme << "], mapping group ["
                                         << group << "] to index: " << group_index << std::endl;
-                groups_[group_scheme].left.insert({group, group_index});
+                ctx.groups_[group_scheme].left.insert({group, group_index});
 
-                if (new_group_hook[group_scheme])
-                    new_group_hook[group_scheme](goby::middleware::DynamicGroup(group));
+                if (ctx.new_group_hook[group_scheme])
+                    ctx.new_group_hook[group_scheme](goby::middleware::DynamicGroup(group));
             }
             data_.clear();
         }
         else if (scheme == scheme_type_index_)
         {
-            if (version_ < VERSION_ADD_SCHEME_TO_GROUP_TYPE_MAPPING)
+            if (ctx.version_ < VERSION_ADD_SCHEME_TO_GROUP_TYPE_MAPPING)
             {
                 std::string type(data_.begin(), data_.end());
                 glog.is(DEBUG1) && glog << "Mapping type [" << type << "] to index: " << type_index
                                         << std::endl;
-                types_[legacy_scheme].left.insert({type, type_index});
+                ctx.types_[legacy_scheme].left.insert({type, type_index});
             }
             else
             {
@@ -242,10 +295,10 @@ void LogEntry::parse(std::istream* s)
                 std::string type(data_.begin() + scheme_bytes_, data_.end());
                 glog.is(DEBUG1) && glog << "For scheme [" << type_scheme << "], mapping type ["
                                         << type << "] to index: " << type_index << std::endl;
-                types_[type_scheme].left.insert({type, type_index});
+                ctx.types_[type_scheme].left.insert({type, type_index});
 
-                if (new_type_hook[type_scheme])
-                    new_type_hook[type_scheme](type);
+                if (ctx.new_type_hook[type_scheme])
+                    ctx.new_type_hook[type_scheme](type);
             }
 
             data_.clear();
@@ -254,72 +307,88 @@ void LogEntry::parse(std::istream* s)
         {
             scheme_ = scheme;
 
-            std::string type = "_unknown" + std::to_string(type_index) + "_";
-            auto type_it = types_[scheme].right.find(type_index),
-                 type_end_it = types_[scheme].right.end();
-
-            if (version_ < VERSION_ADD_SCHEME_TO_GROUP_TYPE_MAPPING)
+            if (ctx.read_indexes_filter_count_ != ctx.filter_hook.size())
             {
-                type_it = types_[legacy_scheme].right.find(type_index);
-                type_end_it = types_[legacy_scheme].right.end();
+                ctx.read_indexes_.clear();
+                ctx.read_indexes_filter_count_ = ctx.filter_hook.size();
             }
 
-            if (type_it != type_end_it)
-                type = type_it->second;
-            else
+            std::uint64_t index_key = (static_cast<std::uint64_t>(scheme) << 32) |
+                                      (static_cast<std::uint64_t>(group_index) << 16) | type_index;
+            auto index_it = ctx.read_indexes_.find(index_key);
+            if (index_it == ctx.read_indexes_.end())
+            {
+                LogContext::ReadIndex index;
+                index.type = "_unknown" + std::to_string(type_index) + "_";
+                auto type_it = ctx.types_[scheme].right.find(type_index),
+                     type_end_it = ctx.types_[scheme].right.end();
+
+                if (ctx.version_ < VERSION_ADD_SCHEME_TO_GROUP_TYPE_MAPPING)
+                {
+                    type_it = ctx.types_[legacy_scheme].right.find(type_index);
+                    type_end_it = ctx.types_[legacy_scheme].right.end();
+                }
+
+                index.type_found = (type_it != type_end_it);
+                if (index.type_found)
+                    index.type = type_it->second;
+
+                index.group = "_unknown" + std::to_string(group_index) + "_";
+                auto group_it = ctx.groups_[scheme].right.find(group_index),
+                     group_end_it = ctx.groups_[scheme].right.end();
+
+                if (ctx.version_ < VERSION_ADD_SCHEME_TO_GROUP_TYPE_MAPPING)
+                {
+                    group_it = ctx.groups_[legacy_scheme].right.find(group_index);
+                    group_end_it = ctx.groups_[legacy_scheme].right.end();
+                }
+
+                index.group_found = (group_it != group_end_it);
+                if (index.group_found)
+                    index.group = group_it->second;
+
+                index.filtered =
+                    ctx.filter_hook.count(LogFilter{scheme_, index.group, index.type}) != 0;
+                index_it = ctx.read_indexes_.emplace(index_key, std::move(index)).first;
+            }
+            const LogContext::ReadIndex& index = index_it->second;
+
+            if (!index.type_found)
                 glog.is(WARN) && glog << "No type entry in file for type index: " << type_index
                                       << std::endl;
+            type_ = index.type;
 
-            type_ = type;
-
-            std::string group = "_unknown" + std::to_string(group_index) + "_";
-            auto group_it = groups_[scheme].right.find(group_index),
-                 group_end_it = groups_[scheme].right.end();
-
-            if (version_ < VERSION_ADD_SCHEME_TO_GROUP_TYPE_MAPPING)
-            {
-                group_it = groups_[legacy_scheme].right.find(group_index);
-                group_end_it = groups_[legacy_scheme].right.end();
-            }
-
-            if (group_it != group_end_it)
-                group = group_it->second;
-            else
+            if (!index.group_found)
                 glog.is(WARN) && glog << "No group entry in file for group index: " << group_index
                                       << std::endl;
 
-            group_ = goby::middleware::DynamicGroup(group);
+            group_ = goby::middleware::DynamicGroup(index.group);
 
-            LogFilter filt{scheme_, group, type_};
-            if (filter_hook.count(filt))
-            {
-                filter_matched = true;
-                filter_hook[filt](data_);
-            }
-            else
-            {
-                filter_matched = false;
-            }
+            filter_matched = index.filtered;
+            if (filter_matched)
+                ctx.filter_hook.at(LogFilter{scheme_, index.group, index.type})(data_);
         }
     } while (scheme == scheme_group_index_ || scheme == scheme_type_index_ || filter_matched);
 
     s->exceptions(old_except_mask);
 }
 
-void LogEntry::serialize(std::ostream* s) const
+void LogEntry::serialize(std::ostream* s, LogContext& ctx) const
 {
     auto old_except_mask = s->exceptions();
     s->exceptions(std::ios::failbit | std::ios::badbit | std::ios::eofbit);
 
+    ctx.writing_timestamp_ = timestamp_;
+
     // write version
-    if (version_ == invalid_version)
+    if (ctx.version_ == invalid_version)
     {
-        version_ = current_version_;
+        ctx.version_ = ctx.current_version_;
 
         // version tagging started at version 2
-        if (current_version_ >= VERSION_ADD_VERSION_NUMBER)
+        if (ctx.current_version_ >= VERSION_ADD_VERSION_NUMBER)
         {
-            std::string version_str(netint_to_string(version_));
+            std::string version_str(netint_to_string(ctx.version_));
             s->write(version_str.data(), version_str.size());
         }
     }
@@ -328,49 +397,49 @@ void LogEntry::serialize(std::ostream* s) const
 
     int legacy_scheme = goby::middleware::MarshallingScheme::NULL_SCHEME;
     auto scheme_mapping =
-        (version_ >= VERSION_ADD_SCHEME_TO_GROUP_TYPE_MAPPING) ? scheme_ : legacy_scheme;
+        (ctx.version_ >= VERSION_ADD_SCHEME_TO_GROUP_TYPE_MAPPING) ? scheme_ : legacy_scheme;
 
     // insert indexing entry if the first time we saw this group
-    if (groups_[scheme_mapping].left.count(group) == 0)
+    if (ctx.groups_[scheme_mapping].left.count(group) == 0)
     {
-        auto index = group_index_++;
-        groups_[scheme_mapping].left.insert({group, index});
+        auto index = ctx.group_index_++;
+        ctx.groups_[scheme_mapping].left.insert({group, index});
 
         std::string scheme_str(netint_to_string(scheme_));
         std::string scheme_plus_group =
-            (version_ >= VERSION_ADD_SCHEME_TO_GROUP_TYPE_MAPPING) ? scheme_str + group : group;
-        _serialize(s, scheme_group_index_, index, 0, scheme_plus_group.data(),
+            (ctx.version_ >= VERSION_ADD_SCHEME_TO_GROUP_TYPE_MAPPING) ? scheme_str + group : group;
+        _serialize(s, ctx, scheme_group_index_, index, 0, scheme_plus_group.data(),
                    scheme_plus_group.size());
 
-        if (version_ >= VERSION_ADD_TYPE_GROUP_HOOKS && new_group_hook[scheme_mapping])
-            new_group_hook[scheme_mapping](group_);
+        if (ctx.version_ >= VERSION_ADD_TYPE_GROUP_HOOKS && ctx.new_group_hook[scheme_mapping])
+            ctx.new_group_hook[scheme_mapping](group_);
     }
-    if (types_[scheme_mapping].left.count(type_) == 0)
+    if (ctx.types_[scheme_mapping].left.count(type_) == 0)
     {
-        auto index = type_index_++;
-        types_[scheme_mapping].left.insert({type_, index});
+        auto index = ctx.type_index_++;
+        ctx.types_[scheme_mapping].left.insert({type_, index});
 
         std::string scheme_str(netint_to_string(scheme_));
         std::string scheme_plus_type =
-            (version_ >= VERSION_ADD_SCHEME_TO_GROUP_TYPE_MAPPING) ? scheme_str + type_ : type_;
-        _serialize(s, scheme_type_index_, 0, index, scheme_plus_type.data(),
+            (ctx.version_ >= VERSION_ADD_SCHEME_TO_GROUP_TYPE_MAPPING) ? scheme_str + type_ : type_;
+        _serialize(s, ctx, scheme_type_index_, 0, index, scheme_plus_type.data(),
                    scheme_plus_type.size());
 
-        if (version_ >= VERSION_ADD_TYPE_GROUP_HOOKS && new_type_hook[scheme_mapping])
-            new_type_hook[scheme_mapping](type_);
+        if (ctx.version_ >= VERSION_ADD_TYPE_GROUP_HOOKS && ctx.new_type_hook[scheme_mapping])
+            ctx.new_type_hook[scheme_mapping](type_);
     }
 
-    auto group_index = groups_[scheme_mapping].left.at(group);
-    auto type_index = types_[scheme_mapping].left.at(type_);
+    auto group_index = ctx.groups_[scheme_mapping].left.at(group);
+    auto type_index = ctx.types_[scheme_mapping].left.at(type_);
 
     // insert actual data
-    _serialize(s, scheme_, group_index, type_index, reinterpret_cast<const char*>(data_.data()),
-               data_.size());
+    _serialize(s, ctx, scheme_, group_index, type_index,
+               reinterpret_cast<const char*>(data_.data()), data_.size());
 
     s->exceptions(old_except_mask);
 }
 
-void LogEntry::_serialize(std::ostream* s, uint<scheme_bytes_>::type scheme,
+void LogEntry::_serialize(std::ostream* s, const LogContext& ctx, uint<scheme_bytes_>::type scheme,
                           uint<group_bytes_>::type group_index, uint<type_bytes_>::type type_index,
                           const char* data, int data_size) const
 {
@@ -381,13 +450,13 @@ void LogEntry::_serialize(std::ostream* s, uint<scheme_bytes_>::type scheme,
     uint<size_bytes_>::type size =
         scheme_bytes_ + group_bytes_ + type_bytes_ + data_size + crc_bytes_;
 
-    if (version_ >= VERSION_ADD_TIMESTAMP)
+    if (ctx.version_ >= VERSION_ADD_TIMESTAMP)
         size += timestamp_bytes_;
 
     std::string size_str(netint_to_string(size));
 
     auto header = magic_ + size_str + scheme_str + group_str + type_str;
-    if (version_ >= VERSION_ADD_TIMESTAMP)
+    if (ctx.version_ >= VERSION_ADD_TIMESTAMP)
     {
         std::uint64_t timestamp = goby::time::convert<goby::time::MicroTime>(timestamp_).value();
         std::string timestamp_str(netint_to_string(timestamp));

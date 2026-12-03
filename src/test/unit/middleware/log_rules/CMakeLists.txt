@@ -1,0 +1,4 @@
+add_executable(goby_test_middleware_log_rules test.cpp)
+target_link_libraries(goby_test_middleware_log_rules goby)
+
+add_test(goby_test_middleware_log_rules ${goby_BIN_DIR}/goby_test_middleware_log_rules)

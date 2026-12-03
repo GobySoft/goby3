@@ -3,6 +3,7 @@ import "goby/middleware/protobuf/app_config.proto";
 import "goby/zeromq/protobuf/interprocess_config.proto";
 import "dccl/option_extensions.proto";
 import "goby/protobuf/option_extensions.proto";
+import "goby/middleware/protobuf/log_rules.proto";
 
 package goby.apps.zeromq.protobuf;
 
@@ -27,6 +28,54 @@ message LoggerConfig
     repeated string load_shared_library = 10;
 
     optional bool log_at_startup = 12 [default = true];
+
+    message Log
+    {
+        required string name = 1
+            [(goby.field).description =
+                 "Name used in file names and in LoggerRequest.log"];
+        optional string log_dir = 2
+            [(goby.field).description = "Defaults to the primary log_dir"];
+        optional string type_regex = 3 [default = ".*"];
+        optional string group_regex = 4 [default = ".*"];
+        optional bool log_at_startup = 5 [default = true];
+        repeated goby.middleware.protobuf.LogRule rule = 6
+            [(goby.field).description =
+                 "Which entries to keep; the first rule that applies decides"];
+        optional goby.middleware.protobuf.LogRule.Action default_action = 7 [
+            default = INCLUDE,
+            (goby.field).description = "For entries no rule applies to"
+        ];
+        optional double flush_interval = 8 [
+            (goby.field).description =
+                "Flush the file to disk at least this often (seconds); if unset, only when the "
+                "write buffer fills or the file is closed"
+        ];
+    }
+
+    repeated goby.middleware.protobuf.LogCondition condition = 20
+        [(goby.field).description =
+             "Named conditions for the rules of every log"];
+    repeated Log secondary_log = 21 [
+        (goby.field).description =
+            "Further logs, each written to {platform}_{time}_{name}.goby with its own regexes"
+    ];
+    repeated goby.middleware.protobuf.LogRule rule = 22
+        [(goby.field).description =
+             "As secondary_log.rule, for the primary log"];
+    optional double flush_interval = 23
+        [(goby.field).description =
+             "As secondary_log.flush_interval, for the primary log"];
+    optional double status_interval = 24 [
+        default = 10,
+        (goby.field).description =
+            "Publish LoggerStatus on goby::logger::status this often (seconds), as well as on "
+            "every change; 0 publishes on change only"
+    ];
+    optional goby.middleware.protobuf.LogRule.Action default_action = 25 [
+        default = INCLUDE,
+        (goby.field).description = "As secondary_log.default_action, for the primary log"
+    ];
 }
 
 message PlaybackConfig
