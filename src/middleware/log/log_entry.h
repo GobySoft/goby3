@@ -231,6 +231,9 @@ class LogContext
     /// \brief Version of the file, or LogEntry::invalid_version until it is read or written
     uint<LogEntry::version_bytes_>::type version() const { return version_; }
 
+    /// \brief Timestamp of the entry being written, for the entries (e.g. descriptors) its write hooks add before it
+    goby::time::SystemClock::time_point writing_timestamp() const { return writing_timestamp_; }
+
     std::map<int, std::function<void(const std::string& type)>> new_type_hook;
     std::map<int, std::function<void(const Group& group)>> new_group_hook;
     std::map<LogFilter, std::function<void(const std::vector<unsigned char>& data)>> filter_hook;
@@ -248,6 +251,7 @@ class LogContext
 
     uint<LogEntry::version_bytes_>::type version_{LogEntry::invalid_version};
     int current_version_{LogEntry::compiled_current_version};
+    goby::time::SystemClock::time_point writing_timestamp_;
 };
 
 } // namespace log

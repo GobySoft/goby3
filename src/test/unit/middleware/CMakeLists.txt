@@ -6,6 +6,7 @@ add_subdirectory(dccl_load_library)
 
 add_subdirectory(log)
 add_subdirectory(log_rules)
+add_subdirectory(log_convert)
 
 if(enable_hdf5)
   add_subdirectory(hdf5)

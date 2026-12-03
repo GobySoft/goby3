@@ -1,0 +1,25 @@
+syntax = "proto2";
+import "dccl/option_extensions.proto";
+
+package goby.test.middleware.log_convert.protobuf;
+
+message Sample
+{
+    optional int32 n = 1;
+    optional double value = 2;
+}
+
+message State
+{
+    optional bool on = 1;
+}
+
+message DCCLSample
+{
+    option (dccl.msg) = {
+        id: 126
+        max_bytes: 32
+        codec_version: 4
+    };
+    optional int32 n = 1 [(dccl.field) = { min: 0 max: 1000 }];
+}

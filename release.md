@@ -12,6 +12,10 @@
 - `LoggerRequest.log` names the logs a request acts on (`"primary"` or a `secondary_log` name; all logs if empty). `goby_logger` publishes `LoggerStatus` (each log's state, file, bytes and entries written) on `goby::logger::status` on every change and every `status_interval` seconds (default 10).
 - `goby_logger` rules choose which messages each log keeps: `rule` (per log, and at the top level for the primary log) includes or omits messages by group and type, `when`/`unless` named `condition`s hold, optionally at no more than `max_frequency`; `default_action` covers the rest. A condition tests a field of a message (as in `goby test`) or whether a position is `inside` a polygon or circle. `LoggerStatus.entries_omitted` counts the messages dropped.
 - `goby::middleware::log::LogConditions` and `LogRules` (`goby/middleware/log/rules.h`) evaluate these conditions and rules for other tools.
+- `goby log convert` applies `goby_logger` style `condition`, `rule` and `default_action` (after the regexes), so a full log can be cut down offline to what a rule-based log would have kept.
+- `goby log convert --format GOBY` writes the selected entries to a new self-describing .goby file (default `<input>_subset.goby`) with their timestamps and data unchanged. `goby log convert` refuses to write over its input.
+- `goby log summary` lists entries, bytes, rate and time span per scheme, group and type of .goby files from the entry headers alone; `--format JSON` for JSON.
+- The descriptor entries a `LogPlugin` writes before an entry take that entry's timestamp (`LogContext::writing_timestamp()`) rather than the time of writing.
 
 ### Language bindings
 
@@ -55,6 +59,7 @@
 - Fixed a race at start-up in `goby_moos_gateway` plugins: a translator connected to MOOS while its constructor was still adding triggers; it now connects on its first `loop()` ([#510](https://github.com/GobySoft/goby3/pull/510)).
 - Fixed `goby::moos::MOOSTranslator`s built on several threads at once (as in `goby_moos_gateway`) racing on the shared algorithm table ([#511](https://github.com/GobySoft/goby3/pull/511)).
 - `goby_liaison` loads `load_shared_library` before starting its threads, fixing an occasional crash at start-up ([#512](https://github.com/GobySoft/goby3/pull/512)).
+- Fixed `goby log convert` (and `goby zeromq subscribe` and `goby test`) looping forever, allocating memory, on a PROTOBUF message whose bytes do not parse; it is now reported as a message that could not be parsed. An empty PROTOBUF message is now decoded as one message with no fields set, rather than skipped.
 
 ## Version 3.7.0
 

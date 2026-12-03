@@ -58,8 +58,18 @@ double distance(const protobuf::LatLonPoint& a, double lat, double lon);
 class LogConditions
 {
   public:
+    /// \brief When the Protobuf or DCCL type and field paths of a condition are checked
+    enum class TypeCheck
+    {
+        /// In the constructor: the type must already be known (compiled in or loaded)
+        AT_CONSTRUCTION,
+        /// In the constructor if the type is known, otherwise when fed_by() first matches the condition (e.g. once a log's descriptors have been read); fed_by() then throws LogException if the check fails
+        DEFERRED
+    };
+
     explicit LogConditions(
-        const google::protobuf::RepeatedPtrField<protobuf::LogCondition>& cfgs = {});
+        const google::protobuf::RepeatedPtrField<protobuf::LogCondition>& cfgs = {},
+        TypeCheck type_check = TypeCheck::AT_CONSTRUCTION);
     ~LogConditions();
 
     int size() const { return conditions_.size(); }
@@ -73,6 +83,7 @@ class LogConditions
     bool valid(int i) const { return conditions_[i].error.empty(); }
 
     /// \brief Indices of the valid conditions updated by messages with this scheme, group and type
+    /// \throw LogException With TypeCheck::DEFERRED, if a condition's deferred type check fails
     const std::vector<int>& fed_by(int scheme, const std::string& group, const std::string& type);
 
     /// \brief Decode the entry and update the conditions given (from fed_by())
@@ -87,8 +98,11 @@ class LogConditions
         protobuf::LogCondition cfg;
         std::string error;
         bool value{false};
+        bool type_checked{false};
     };
     void validate(Condition& c);
+    // false if the type is not known yet
+    bool check_type(Condition& c);
     bool evaluate(Condition& c, const nlohmann::json& msg);
 
   private:
