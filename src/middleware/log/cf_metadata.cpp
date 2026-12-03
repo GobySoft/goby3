@@ -91,16 +91,39 @@ void merge_attributes(goby::middleware::log::cf::Attributes& attributes, const O
 }
 } // namespace
 
+double goby::middleware::log::cf::time_unit_seconds(const std::string& udunits)
+{
+    static const std::map<std::string, double> time_units{{"s", 1},
+                                                          {"sec", 1},
+                                                          {"second", 1},
+                                                          {"seconds", 1},
+                                                          {"ms", 1e-3},
+                                                          {"millisecond", 1e-3},
+                                                          {"milliseconds", 1e-3},
+                                                          {"us", 1e-6},
+                                                          {"µs", 1e-6},
+                                                          {"microsecond", 1e-6},
+                                                          {"microseconds", 1e-6},
+                                                          {"ns", 1e-9},
+                                                          {"nanosecond", 1e-9},
+                                                          {"nanoseconds", 1e-9},
+                                                          {"min", 60},
+                                                          {"minute", 60},
+                                                          {"minutes", 60},
+                                                          {"h", 3600},
+                                                          {"hr", 3600},
+                                                          {"hour", 3600},
+                                                          {"hours", 3600},
+                                                          {"d", 86400},
+                                                          {"day", 86400},
+                                                          {"days", 86400}};
+    auto it = time_units.find(udunits);
+    return it == time_units.end() ? 0 : it->second;
+}
+
 bool goby::middleware::log::cf::is_time_unit(const std::string& udunits)
 {
-    static const std::set<std::string> time_units{
-        "s",          "sec",         "second",       "seconds",
-        "ms",         "millisecond", "milliseconds", "us",
-        "µs",         "microsecond", "microseconds", "ns",
-        "nanosecond", "nanoseconds", "min",          "minute",
-        "minutes",    "h",           "hr",           "hour",
-        "hours",      "d",           "day",          "days"};
-    return time_units.count(udunits);
+    return time_unit_seconds(udunits) > 0;
 }
 
 goby::middleware::log::cf::Resolver::Resolver(

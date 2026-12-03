@@ -38,7 +38,8 @@
 #include "writer.h"
 
 goby::middleware::log::hierarchical::MessageCollection&
-goby::middleware::log::hierarchical::Channel::add_message(goby::middleware::HDF5ProtobufEntry entry)
+goby::middleware::log::hierarchical::Channel::add_message(goby::middleware::HDF5ProtobufEntry entry,
+                                                          std::uint64_t row_order)
 {
     const std::string& msg_name = entry.msg->GetDescriptor()->full_name();
     auto it = entries.find(msg_name);
@@ -48,9 +49,14 @@ goby::middleware::log::hierarchical::Channel::add_message(goby::middleware::HDF5
 
     // the channel is known from the collection, so free this copy of its name
     std::string().swap(entry.channel);
-    auto time = time::MicroTime(entry.time).value();
-    it->second.entries.emplace(time, std::move(entry));
+    it->second.entries.emplace(row_order, std::move(entry));
     return it->second;
+}
+
+std::uint64_t goby::middleware::log::hierarchical::Backend::row_order(
+    const goby::middleware::HDF5ProtobufEntry& entry)
+{
+    return entry.time.value();
 }
 
 bool goby::middleware::log::hierarchical::is_descriptor_type(
@@ -91,7 +97,8 @@ void goby::middleware::log::hierarchical::Writer::add_entry(
         it = channels_.insert(std::make_pair(entry.channel, Channel(entry.channel))).first;
 
     auto msg = entry.msg;
-    auto& collection = it->second.add_message(std::move(entry));
+    const auto row_order = backend_.row_order(entry);
+    auto& collection = it->second.add_message(std::move(entry), row_order);
 
     if (max_buffer_bytes_ > 0)
         update_estimate(collection, *msg);
@@ -433,7 +440,6 @@ void goby::middleware::log::hierarchical::Writer::write_message_collection(
         return;
 
     glog.is_verbose() && glog << "Writing group: " << message_collection.group << std::endl;
-    write_rows(message_collection);
 
     std::vector<const google::protobuf::Message*> messages;
     messages.reserve(message_collection.entries.size());
@@ -444,8 +450,16 @@ void goby::middleware::log::hierarchical::Writer::write_message_collection(
 
     Column column{message_collection, desc};
     column.dims.push_back(messages.size());
-    for (const auto* field_desc : find_fields_and_extensions(desc))
-        write_field_selector(column, field_desc, messages);
+    const auto fields = find_fields_and_extensions(desc);
+    if (backend_.declares_columns())
+    {
+        declaring_ = true;
+        for (const auto* field_desc : fields) write_field_selector(column, field_desc, messages);
+        declaring_ = false;
+    }
+
+    write_rows(message_collection);
+    for (const auto* field_desc : fields) write_field_selector(column, field_desc, messages);
 }
 
 void goby::middleware::log::hierarchical::Writer::write_rows(
@@ -457,7 +471,7 @@ void goby::middleware::log::hierarchical::Writer::write_rows(
     scheme.reserve(message_collection.entries.size());
     for (const auto& entry : message_collection.entries)
     {
-        utime.push_back(entry.first);
+        utime.push_back(entry.second.time.value());
         scheme.push_back(entry.second.scheme);
     }
     backend_.write_rows(message_collection, utime, scheme);
@@ -488,23 +502,34 @@ void goby::middleware::log::hierarchical::Writer::write_field(
             }
         }
 
-        std::vector<T> values(messages.size() * max_field_size, retrieve_empty_value<T>());
-
-        for (unsigned i = 0, n = messages.size(); i < n; ++i)
-        {
-            if (messages[i])
-            {
-                const google::protobuf::Reflection* refl = messages[i]->GetReflection();
-                int field_size = refl->FieldSize(*messages[i], field_desc);
-                for (int j = 0; j < field_size; ++j)
-                    retrieve_repeated_value<T>(&values[i * max_field_size + j], j,
-                                               PBMeta(refl, field_desc, (*messages[i])));
-            }
-        }
-
         column.dims.push_back(max_field_size);
-        backend_.write_column(column, values, default_value);
+        if (declaring_)
+        {
+            backend_.declare_column(column);
+        }
+        else
+        {
+            std::vector<T> values(messages.size() * max_field_size, retrieve_empty_value<T>());
+
+            for (unsigned i = 0, n = messages.size(); i < n; ++i)
+            {
+                if (messages[i])
+                {
+                    const google::protobuf::Reflection* refl = messages[i]->GetReflection();
+                    int field_size = refl->FieldSize(*messages[i], field_desc);
+                    for (int j = 0; j < field_size; ++j)
+                        retrieve_repeated_value<T>(&values[i * max_field_size + j], j,
+                                                   PBMeta(refl, field_desc, (*messages[i])));
+                }
+            }
+
+            backend_.write_column(column, values, default_value);
+        }
         column.dims.pop_back();
+    }
+    else if (declaring_)
+    {
+        backend_.declare_column(column);
     }
     else
     {
@@ -600,8 +625,9 @@ void goby::middleware::log::hierarchical::Writer::write_field_selector(
     Column& column, const google::protobuf::FieldDescriptor* field_desc,
     const std::vector<const google::protobuf::Message*>& messages)
 {
-    glog.is_debug1() && glog << "Writing field \"" << field_desc->name() << "\" of "
-                             << column.collection.group << std::endl;
+    if (!declaring_)
+        glog.is_debug1() && glog << "Writing field \"" << field_desc->name() << "\" of "
+                                 << column.collection.group << std::endl;
 
     switch (field_desc->cpp_type())
     {

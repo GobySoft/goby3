@@ -51,7 +51,7 @@ message LogConvertToolConfig
     optional string output_file = 20 [(goby.field) = {
         description: "Output file to write (default is determined by input_file name "
                      "and output format, e.g. vehicle_20200204T121314.txt for "
-                     "DEBUG_TEXT, vehicle_20200204T121314.h5 for HDF5, vehicle_20200204T121314_subset.goby for GOBY) [can omit --output_file if 2nd parameter; for GOBY only if that file does not exist yet]. Can only specify when single --input_file. Must not be the input_file."
+                     "DEBUG_TEXT, vehicle_20200204T121314.h5 for HDF5, vehicle_20200204T121314.nc for NETCDF, vehicle_20200204T121314_subset.goby for GOBY) [can omit --output_file if 2nd parameter; for GOBY only if that file does not exist yet]. Can only specify when single --input_file. Must not be the input_file."
         cfg { position: { enable: true }, cli_short: "o" }
     }];
 
@@ -61,6 +61,7 @@ message LogConvertToolConfig
         HDF5 = 2;
         JSON = 3;
         GOBY = 4;
+        NETCDF = 5;
     }
 
     optional OutputFormat format = 30 [
@@ -101,6 +102,22 @@ message LogConvertToolConfig
         default = 32,
         (goby.field) = {
             description: "Bound on the memory used to buffer messages for HDF5: when the estimate for all buffered messages exceeds this many MB, the largest message type is written out (making its datasets chunked). 0 holds every message until the end (or until --hdf5_chunk_length)"
+            cfg { action: ADVANCED }
+        }
+    ];
+
+    optional int32 netcdf_max_buffer_mb = 36 [
+        default = 32,
+        (goby.field) = {
+            description: "Bound on the memory used to buffer messages for NETCDF: when the estimate for all buffered messages exceeds this many MB, the largest message type is written out. 0 holds every message until the end"
+            cfg { action: ADVANCED }
+        }
+    ];
+
+    optional int32 netcdf_compression_level = 37 [
+        default = 0,
+        (goby.field) = {
+            description: "Compress NETCDF variables: a value from 0 (no compression) to 9 (max compression)"
             cfg { action: ADVANCED }
         }
     ];
@@ -161,7 +178,12 @@ message LogConvertToolConfig
         optional goby.CFVariable cf = 4;
     }
     repeated CFVariableOverride cf_variable = 61 [(goby.field) = {
-        description: "Units and CF metadata for a field, added to (and overriding) its (dccl.field).udunits and (goby.field).cf options, e.g. for messages that cannot be recompiled. Written as the 'units' and 'standard_name' attributes in HDF5"
+        description: "Units and CF metadata for a field, added to (and overriding) its (dccl.field).udunits and (goby.field).cf options, e.g. for messages that cannot be recompiled. Written to NETCDF, and as the 'units' and 'standard_name' attributes in HDF5"
+        cfg { action: ADVANCED }
+    }];
+
+    repeated goby.CFVariable.Attribute netcdf_attribute = 62 [(goby.field) = {
+        description: "Global attribute of the NETCDF file, such as 'title', 'institution' or 'summary'"
         cfg { action: ADVANCED }
     }];
 }

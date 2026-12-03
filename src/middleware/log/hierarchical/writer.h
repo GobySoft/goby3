@@ -24,6 +24,7 @@
 #ifndef GOBY_MIDDLEWARE_LOG_HIERARCHICAL_WRITER_H
 #define GOBY_MIDDLEWARE_LOG_HIERARCHICAL_WRITER_H
 
+#include <algorithm>     // for max, min
 #include <cstddef>       // for size_t
 #include <cstdint>       // for uint64_t
 #include <map>           // for map, multimap
@@ -73,7 +74,7 @@ struct MessageCollection
     std::string name;
     std::string group;
 
-    // time -> ProtobufEntry
+    // Backend::row_order() -> ProtobufEntry
     std::multimap<std::uint64_t, HDF5ProtobufEntry> entries;
 
     // estimate of the memory held by the entries and of the largest column Writer will allocate for them
@@ -97,7 +98,7 @@ struct Channel
     std::string name;
     std::string group;
 
-    MessageCollection& add_message(HDF5ProtobufEntry entry);
+    MessageCollection& add_message(HDF5ProtobufEntry entry, std::uint64_t row_order);
 
     // message name -> MessageCollection
     std::map<std::string, MessageCollection> entries;
@@ -127,7 +128,16 @@ class Backend
   public:
     virtual ~Backend() = default;
 
-    /// \brief The time (microseconds since the Unix epoch) and marshalling scheme of each row of a collection, called before its columns
+    /// \brief The value that the rows of a collection are sorted by before they are written: unless overridden, the time the entry was logged
+    virtual std::uint64_t row_order(const HDF5ProtobufEntry& entry);
+
+    /// \brief True to have declare_column() called, for a format that is slow to alternate between defining columns and writing them
+    virtual bool declares_columns() const { return false; }
+
+    /// \brief A column that write_column() is about to be called for, without its values. All the columns of a part of a collection are declared before its write_rows()
+    virtual void declare_column(const Column& /*column*/) {}
+
+    /// \brief The time logged (microseconds since the Unix epoch) and marshalling scheme of each row of a collection, called before its columns
     virtual void write_rows(const MessageCollection& collection,
                             const std::vector<std::uint64_t>& utime,
                             const std::vector<int>& scheme) = 0;
@@ -150,6 +160,34 @@ class Backend
     virtual void write_column(const Column& column, const std::vector<std::string>& values,
                               const std::string& default_value) = 0;
 };
+
+/// \brief Turns the dimensions of a column as first written into those of the chunks to store it in.
+///
+/// Whole chunks are stored, so the inner dimensions get up to 1/8 headroom (a column written in parts may widen), and the rows are no more than those written now (a collection may be written early with fewer).
+/// \param chunk_rows Rows in each chunk, or 0 for about 64 KiB per chunk
+template <typename Size>
+void set_chunk_dimensions(std::vector<Size>& chunk, std::size_t element_bytes, Size chunk_rows = 0)
+{
+    std::size_t row_bytes = element_bytes;
+    for (auto it = chunk.begin() + 1, end = chunk.end(); it != end; ++it)
+    {
+        Size step = 1;
+        while (step * 16 <= *it) step *= 2;
+        *it = std::max<Size>(1, (*it + step - 1) / step * step);
+        row_bytes *= *it;
+    }
+
+    auto& rows = chunk.front();
+    if (chunk_rows > 0)
+    {
+        rows = std::max<Size>(1, std::min<Size>(chunk_rows, rows));
+    }
+    else
+    {
+        constexpr std::size_t target_chunk_bytes = 64 * 1024;
+        rows = std::max<Size>(1, std::min<Size>(rows, target_chunk_bytes / row_bytes));
+    }
+}
 
 /// \brief Buffers entries by channel and type, and passes them to a Backend as columns
 class Writer
@@ -236,6 +274,8 @@ class Writer
     std::size_t max_buffered_rows_;
     std::size_t buffered_bytes_{0};
     bool final_write_{false};
+    // the fields are being traversed for Backend::declare_column()
+    bool declaring_{false};
 
     // element references stay valid as the map grows
     std::unordered_map<const google::protobuf::Descriptor*, TypeInfo> type_info_;

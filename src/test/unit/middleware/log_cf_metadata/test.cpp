@@ -253,6 +253,12 @@ void test_time_units()
         CHECK(cf::is_time_unit(unit));
     for (const std::string unit : {"", "m", "m/s", "degC", "1", "Hz", "seconds since 1970-01-01"})
         CHECK(!cf::is_time_unit(unit));
+
+    CHECK(cf::time_unit_seconds("s") == 1);
+    CHECK(cf::time_unit_seconds("ms") == 1e-3);
+    CHECK(cf::time_unit_seconds("microsecond") == 1e-6);
+    CHECK(cf::time_unit_seconds("hours") == 3600);
+    CHECK(cf::time_unit_seconds("m") == 0);
 }
 
 #ifdef DCCL_HAS_UDUNITS

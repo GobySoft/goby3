@@ -25,7 +25,9 @@
 //  - the rows, dimensions and padding of the columns of nested and repeated fields
 //  - writing collections in parts (to bound memory) gives the same columns as writing them at once
 //  - Protobuf descriptor fields and entries are left out unless include_descriptors is set
+//  - a backend can choose the order of the rows, and be told of the columns before they are written
 
+#include <algorithm>
 #include <cstdlib>
 #include <iostream>
 #include <map>
@@ -439,6 +441,65 @@ void test_final_write()
     CHECK(threw);
 }
 
+// A backend that sorts the rows by Outer.n, largest first, and asks to have the columns declared
+class HookRecorder : public Recorder
+{
+  public:
+    // "declare <column path> <dims>" and "rows", in the order called
+    std::vector<std::string> calls;
+
+    std::uint64_t row_order(const HDF5ProtobufEntry& entry) override
+    {
+        return 1000 - dynamic_cast<const tpb::Outer&>(*entry.msg).n();
+    }
+
+    bool declares_columns() const override { return true; }
+    void declare_column(const hierarchical::Column& column) override
+    {
+        std::string call = "declare " + column.collection.group;
+        for (const auto* parent : column.parents) call += "/" + parent->name();
+        call += "/" + column.field->name();
+        for (auto dim : column.dims) call += " " + std::to_string(dim);
+        calls.push_back(call);
+    }
+
+    void write_rows(const hierarchical::MessageCollection& collection,
+                    const std::vector<std::uint64_t>& t, const std::vector<int>& s) override
+    {
+        calls.push_back("rows");
+        Recorder::write_rows(collection, t, s);
+    }
+};
+
+void test_backend_hooks()
+{
+    HookRecorder r;
+    hierarchical::Writer writer(r);
+    for (int i : {1, 2, 0}) writer.add_entry(make_entry("chan", i, make_outer(i)));
+    writer.write();
+
+    // rows are in the backend's order, and still carry the time each was logged
+    const auto& n = r.tables.at(outer_path + "/n");
+    CHECK((n.rows == std::vector<std::vector<std::string>>{{"2"}, {"1"}, {"0"}}));
+    const auto& utime = r.utime.at(outer_path);
+    for (int row = 0; row < 3; ++row)
+        CHECK(utime[row] == 1700000000000000ull + static_cast<std::uint64_t>(2 - row) * 1000000);
+
+    // every column is declared, with the dimensions it is then written with, before the rows
+    CHECK(r.calls.size() == r.tables.size() + 1);
+    CHECK(r.calls.back() == "rows");
+    auto declared = [&](const std::string& call)
+    { return std::find(r.calls.begin(), r.calls.end(), call) != r.calls.end(); };
+    CHECK(declared("declare " + outer_path + "/n 3"));
+    CHECK(declared("declare " + outer_path + "/inner/value 3 4 3"));
+    for (const auto& table : r.tables)
+    {
+        std::string call = "declare " + table.first + " 3";
+        for (auto dim : table.second.inner_dims) call += " " + std::to_string(dim);
+        CHECK(declared(call));
+    }
+}
+
 int main(int /*argc*/, char* argv[])
 {
     goby::glog.add_stream(goby::util::logger::WARN, &std::cerr);
@@ -448,6 +509,7 @@ int main(int /*argc*/, char* argv[])
     test_written_in_parts();
     test_descriptors();
     test_final_write();
+    test_backend_hooks();
 
     std::cout << "all tests passed" << std::endl;
     return 0;
