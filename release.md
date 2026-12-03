@@ -7,6 +7,7 @@
 - The shared libraries' SONAME is now `MAJOR.MINOR` (`libgoby.so.3.8`, was `libgoby.so.30` throughout 3.x) and the Debian library packages are renamed to match (`libgoby3.8`, `libgoby-moos3.8`, `libgoby-zenoh3.8`). A frontseat driver or MOOS gateway plugin given by file name needs the new suffix ([#468](https://github.com/GobySoft/goby3/issues/468)).
 
 - The UDPM portal requests a 1 MiB socket receive buffer, so a receiver that falls briefly behind no longer drops packets of a large message (or the messages after it); `receive_buffer_bytes` sets the size (0 for the OS default), up to Linux's `net.core.rmem_max` ([#508](https://github.com/GobySoft/goby3/pull/508)).
+- `goby::middleware::log::LogContext` holds the state of one `.goby` file (indexes, version and hooks), so a process can write or read several logs at once: `LogEntry::serialize`/`parse` and `LogPlugin::register_write_hooks`/`register_read_hooks` take a context. Calls without one use `LogContext::default_context()` and behave as before; a `LogPlugin` subclass now overrides the overloads that take a `LogContext&`.
 
 ### Language bindings
 

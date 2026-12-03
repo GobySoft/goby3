@@ -104,30 +104,35 @@ template <int scheme> class ProtobufPluginBase : public LogPlugin
         return j;
     }
 
-    void register_read_hooks(const std::ifstream& in_log_file) override
+    using LogPlugin::register_read_hooks;
+    using LogPlugin::register_write_hooks;
+
+    void register_read_hooks(const std::ifstream& in_log_file, LogContext& ctx) override
     {
-        LogEntry::filter_hook[{static_cast<int>(scheme), static_cast<std::string>(file_desc_group),
-                               google::protobuf::FileDescriptorProto::descriptor()->full_name()}] =
-            [&](const std::vector<unsigned char>& data)
+        auto read_file_desc_names = std::make_shared<std::set<std::string>>();
+        ctx.filter_hook[{static_cast<int>(scheme), static_cast<std::string>(file_desc_group),
+                         google::protobuf::FileDescriptorProto::descriptor()->full_name()}] =
+            [read_file_desc_names](const std::vector<unsigned char>& data)
         {
             google::protobuf::FileDescriptorProto file_desc_proto;
             file_desc_proto.ParseFromArray(&data[0], data.size());
 
-            if (!read_file_desc_names_.count(file_desc_proto.name()))
+            if (!read_file_desc_names->count(file_desc_proto.name()))
             {
                 goby::glog.is_debug1() && goby::glog << "Adding: " << file_desc_proto.name()
                                                      << std::endl;
 
                 dccl::DynamicProtobufManager::add_protobuf_file(file_desc_proto);
-                read_file_desc_names_.insert(file_desc_proto.name());
+                read_file_desc_names->insert(file_desc_proto.name());
             }
         };
     }
 
-    void register_write_hooks(std::ofstream& out_log_file) override
+    void register_write_hooks(std::ofstream& out_log_file, LogContext& ctx) override
     {
-        LogEntry::new_type_hook[scheme] = [&](const std::string& type)
-        { add_new_protobuf_type(type, out_log_file); };
+        auto state = std::make_shared<WriteState>(out_log_file, ctx);
+        ctx.new_type_hook[scheme] = [state](const std::string& type)
+        { add_new_protobuf_type(type, *state); };
     }
 
     std::vector<std::shared_ptr<google::protobuf::Message>> parse_message(LogEntry& log_entry)
@@ -159,19 +164,28 @@ template <int scheme> class ProtobufPluginBase : public LogPlugin
     }
 
   private:
-    void insert_protobuf_file_desc(const google::protobuf::FileDescriptor* file_desc,
-                                   std::ofstream& out_log_file)
+    struct WriteState
     {
-        if (written_file_desc_.count(file_desc) == 0)
+        WriteState(std::ofstream& out, LogContext& ctx) : out_log_file(out), ctx(ctx) {}
+        std::ofstream& out_log_file;
+        LogContext& ctx;
+        std::set<const google::protobuf::FileDescriptor*> written_file_desc;
+        std::set<const google::protobuf::Descriptor*> written_desc;
+    };
+
+    static void insert_protobuf_file_desc(const google::protobuf::FileDescriptor* file_desc,
+                                          WriteState& state)
+    {
+        if (state.written_file_desc.count(file_desc) == 0)
         {
             for (int i = 0, n = file_desc->dependency_count(); i < n; ++i)
-                insert_protobuf_file_desc(file_desc->dependency(i), out_log_file);
+                insert_protobuf_file_desc(file_desc->dependency(i), state);
 
             goby::glog.is_debug1() &&
                 goby::glog << "Inserting file descriptor proto for: " << file_desc->name() << " : "
                            << file_desc << std::endl;
 
-            written_file_desc_.insert(file_desc);
+            state.written_file_desc.insert(file_desc);
 
             google::protobuf::FileDescriptorProto file_desc_proto;
             file_desc->CopyTo(&file_desc_proto);
@@ -180,7 +194,7 @@ template <int scheme> class ProtobufPluginBase : public LogPlugin
             LogEntry entry(data, goby::middleware::MarshallingScheme::PROTOBUF,
                            google::protobuf::FileDescriptorProto::descriptor()->full_name(),
                            file_desc_group);
-            entry.serialize(&out_log_file);
+            entry.serialize(&state.out_log_file, state.ctx);
         }
         else
         {
@@ -190,7 +204,7 @@ template <int scheme> class ProtobufPluginBase : public LogPlugin
         }
     }
 
-    void add_new_protobuf_type(const std::string& protobuf_type, std::ofstream& out_log_file)
+    static void add_new_protobuf_type(const std::string& protobuf_type, WriteState& state)
     {
         const google::protobuf::Descriptor* desc =
             dccl::DynamicProtobufManager::find_descriptor(protobuf_type);
@@ -201,27 +215,25 @@ template <int scheme> class ProtobufPluginBase : public LogPlugin
         }
         else
         {
-            add_new_protobuf_type(desc, out_log_file);
+            add_new_protobuf_type(desc, state);
         }
     }
 
-    void add_new_protobuf_type(const google::protobuf::Descriptor* desc,
-                               std::ofstream& out_log_file)
+    static void add_new_protobuf_type(const google::protobuf::Descriptor* desc, WriteState& state)
     {
-        if (written_desc_.count(desc) == 0)
+        if (state.written_desc.count(desc) == 0)
         {
             goby::glog.is_debug1() && goby::glog << "Add new protobuf type: " << desc->full_name()
                                                  << std::endl;
 
-            insert_protobuf_file_desc(desc->file(), out_log_file);
+            insert_protobuf_file_desc(desc->file(), state);
 
             auto insert_extensions =
-                [this, &out_log_file](
-                    const std::vector<const google::protobuf::FieldDescriptor*> extensions)
+                [&state](const std::vector<const google::protobuf::FieldDescriptor*> extensions)
             {
                 for (const auto* field_desc : extensions)
                 {
-                    insert_protobuf_file_desc(field_desc->file(), out_log_file);
+                    insert_protobuf_file_desc(field_desc->file(), state);
                 }
             };
 
@@ -254,14 +266,14 @@ template <int scheme> class ProtobufPluginBase : public LogPlugin
                                                      << std::endl;
             insert_extensions(user_extensions);
 
-            written_desc_.insert(desc);
+            state.written_desc.insert(desc);
 
             // recursively add children
             for (auto i = 0, n = desc->field_count(); i < n; ++i)
             {
                 const auto* field_desc = desc->field(i);
                 if (field_desc->cpp_type() == google::protobuf::FieldDescriptor::CPPTYPE_MESSAGE)
-                    add_new_protobuf_type(field_desc->message_type(), out_log_file);
+                    add_new_protobuf_type(field_desc->message_type(), state);
             }
         }
     }
@@ -309,9 +321,6 @@ template <int scheme> class ProtobufPluginBase : public LogPlugin
     }
 
   private:
-    std::set<const google::protobuf::FileDescriptor*> written_file_desc_;
-    std::set<const google::protobuf::Descriptor*> written_desc_;
-    std::set<std::string> read_file_desc_names_;
     bool user_pool_first_;
 };
 

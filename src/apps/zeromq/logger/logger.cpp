@@ -168,8 +168,8 @@ class Logger : public goby::zeromq::SingleThreadApplication<protobuf::LoggerConf
         else
             glog.is_verbose() && glog << "Logging to: " << log_file_path_ << std::endl;
 
-        pb_plugin_->register_write_hooks(*log_);
-        dccl_plugin_->register_write_hooks(*log_);
+        pb_plugin_->register_write_hooks(*log_, log_context_);
+        dccl_plugin_->register_write_hooks(*log_, log_context_);
 
         if (!cfg().omit().latest_symlink())
         {
@@ -193,7 +193,7 @@ class Logger : public goby::zeromq::SingleThreadApplication<protobuf::LoggerConf
         glog.is_verbose() && glog << "Closing log at: " << log_file_path_ << std::endl;
         log_->close();
         log_.reset();
-        goby::middleware::log::LogEntry::reset();
+        log_context_.reset();
 
         pb_plugin_.reset();
         dccl_plugin_.reset();
@@ -215,6 +215,7 @@ class Logger : public goby::zeromq::SingleThreadApplication<protobuf::LoggerConf
     std::string log_file_base_;
     std::string log_file_path_;
     std::unique_ptr<std::ofstream> log_;
+    goby::middleware::log::LogContext log_context_;
 
     std::vector<void*> dl_handles_;
 
@@ -273,5 +274,5 @@ void goby::apps::zeromq::Logger::log(const std::vector<unsigned char>& data, int
                              << type << ", " << group << "]" << std::endl;
 
     goby::middleware::log::LogEntry entry(data, scheme, type, group);
-    entry.serialize(&*log_);
+    entry.serialize(&*log_, log_context_);
 }

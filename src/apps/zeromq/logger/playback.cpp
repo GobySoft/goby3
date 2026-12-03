@@ -70,7 +70,7 @@ class Playback : public goby::zeromq::SingleThreadApplication<protobuf::Playback
         plugins_[goby::middleware::MarshallingScheme::DCCL] =
             std::make_unique<goby::middleware::log::DCCLPlugin>();
 
-        for (auto& p : plugins_) p.second->register_read_hooks(f_in_);
+        for (auto& p : plugins_) p.second->register_read_hooks(f_in_, log_context_);
 
         read_next_entry();
         log_start_ = next_log_entry_.timestamp() +
@@ -120,7 +120,7 @@ class Playback : public goby::zeromq::SingleThreadApplication<protobuf::Playback
     {
         try
         {
-            next_log_entry_.parse(&f_in_);
+            next_log_entry_.parse(&f_in_, log_context_);
         }
         catch (goby::middleware::log::LogException& e)
         {
@@ -186,6 +186,7 @@ class Playback : public goby::zeromq::SingleThreadApplication<protobuf::Playback
     std::map<int, std::unique_ptr<goby::middleware::log::LogPlugin>> plugins_;
 
     std::ifstream f_in_;
+    goby::middleware::log::LogContext log_context_;
 
     goby::middleware::log::LogEntry next_log_entry_;
 
