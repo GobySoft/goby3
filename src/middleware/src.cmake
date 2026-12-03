@@ -59,4 +59,11 @@ if(enable_hdf5)
     )
 endif()
 
+if(enable_netcdf)
+  set(MIDDLEWARE_SRC
+    middleware/log/netcdf/writer.cpp
+    ${MIDDLEWARE_SRC}
+    )
+endif()
+
 add_subdirectory(middleware/frontseat)

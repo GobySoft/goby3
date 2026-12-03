@@ -52,6 +52,10 @@
 #ifdef HAS_HDF5
 #include "goby/middleware/log/hdf5/hdf5.h" // for Writer
 #endif
+#ifdef HAS_NETCDF
+#include "goby/middleware/log/netcdf/writer.h" // for Writer
+#include "goby/version.h"                      // for VERSION_STRING
+#endif
 
 #include "goby/middleware/log/protobuf_log_plugin.h" // for Protob...
 
@@ -139,6 +143,9 @@ class LogTool : public goby::middleware::Application<protobuf::LogConvertToolCon
         // need to clear these objects before protobuf shutdown or else we get an invalid pointer error
         h5_writer_.reset();
 #endif
+#ifdef HAS_NETCDF
+        nc_writer_.reset();
+#endif
         rules_.reset();
         conditions_.reset();
         plugins_.clear();
@@ -162,6 +169,7 @@ class LogTool : public goby::middleware::Application<protobuf::LogConvertToolCon
             {
                 case protobuf::LogConvertToolConfig::DEBUG_TEXT: output_file += ".txt"; break;
                 case protobuf::LogConvertToolConfig::HDF5: output_file += ".h5"; break;
+                case protobuf::LogConvertToolConfig::NETCDF: output_file += ".nc"; break;
                 case protobuf::LogConvertToolConfig::JSON: output_file += ".json"; break;
                 case protobuf::LogConvertToolConfig::GOBY: output_file += "_subset.goby"; break;
             }
@@ -224,6 +232,10 @@ class LogTool : public goby::middleware::Application<protobuf::LogConvertToolCon
 #ifdef HAS_HDF5
     std::unique_ptr<goby::middleware::hdf5::Writer> h5_writer_;
 #endif
+#ifdef HAS_NETCDF
+    void write_netcdf();
+    std::unique_ptr<goby::middleware::log::netcdf::Writer> nc_writer_;
+#endif
 };
 } // namespace middleware
 } // namespace apps
@@ -281,6 +293,38 @@ goby::apps::middleware::LogTool::LogTool()
                 goby::middleware::log::cf::Resolver(app_cfg().cf_message(),
                                                     app_cfg().cf_variable()));
             break;
+#endif
+#ifdef HAS_NETCDF
+        case protobuf::LogConvertToolConfig::NETCDF:
+        {
+            char now[32];
+            const std::time_t t = std::time(nullptr);
+            std::tm tm{};
+            gmtime_r(&t, &tm);
+            std::strftime(now, sizeof(now), "%Y-%m-%dT%H:%M:%SZ", &tm);
+            goby::middleware::log::cf::Attributes attributes{
+                {"source", "goby_logger"},
+                {"history", std::string(now) + " goby log convert --format NETCDF (Goby " +
+                                goby::VERSION_STRING + ")"}};
+            for (const auto& attribute : app_cfg().netcdf_attribute())
+            {
+                auto existing = std::find_if(attributes.begin(), attributes.end(),
+                                             [&](const std::pair<std::string, std::string>& a)
+                                             { return a.first == attribute.name(); });
+                if (existing != attributes.end())
+                    existing->second = attribute.value();
+                else
+                    attributes.emplace_back(attribute.name(), attribute.value());
+            }
+            nc_writer_ = std::make_unique<goby::middleware::log::netcdf::Writer>(
+                output_file_path_,
+                goby::middleware::log::cf::Resolver(app_cfg().cf_message(),
+                                                    app_cfg().cf_variable()),
+                attributes, app_cfg().netcdf_compression_level(),
+                static_cast<std::size_t>(std::max(0, app_cfg().netcdf_max_buffer_mb())) * 1024 *
+                    1024);
+            break;
+        }
 #endif
         default:
             glog.is_die() &&
@@ -373,6 +417,23 @@ goby::apps::middleware::LogTool::LogTool()
 #endif
                         break;
                     }
+                    case protobuf::LogConvertToolConfig::NETCDF:
+                    {
+#ifdef HAS_NETCDF
+                        auto entries = plugin->second->hdf5_entry(log_entry);
+                        try
+                        {
+                            for (const auto& entry : entries) nc_writer_->add_entry(entry);
+                        }
+                        catch (goby::Exception& e)
+                        {
+                            // not an error in the input, which the handlers below continue from
+                            glog.is_die() && glog << "Failed to write " << output_file_path_ << ": "
+                                                  << e.what() << std::endl;
+                        }
+#endif
+                        break;
+                    }
                     case protobuf::LogConvertToolConfig::JSON:
                     {
                         std::shared_ptr<nlohmann::json> j = plugin->second->json_message(log_entry);
@@ -405,7 +466,8 @@ goby::apps::middleware::LogTool::LogTool()
                                << " bytes. Reason: " << e.what() << '\n';
                         break;
                     case protobuf::LogConvertToolConfig::HDF5:
-                        // nothing useful to write to the HDF5 file
+                    case protobuf::LogConvertToolConfig::NETCDF:
+                        // nothing useful to write to the file
                         break;
                     case protobuf::LogConvertToolConfig::GOBY: break;
 
@@ -459,8 +521,47 @@ goby::apps::middleware::LogTool::LogTool()
                          << (conditions_->cfg(i).initial() ? "true" : "false") << std::endl;
     }
 
+#ifdef HAS_NETCDF
+    if (app_cfg().format() == protobuf::LogConvertToolConfig::NETCDF)
+        write_netcdf();
+#endif
+
     quit();
 }
+
+#ifdef HAS_NETCDF
+void goby::apps::middleware::LogTool::write_netcdf()
+{
+    try
+    {
+        nc_writer_->write();
+    }
+    catch (goby::Exception& e)
+    {
+        glog.is_die() && glog << "Failed to write " << output_file_path_ << ": " << e.what()
+                              << std::endl;
+    }
+
+    const auto& without_units = nc_writer_->cf().fields_without_units();
+    std::size_t fields = 0;
+    for (const auto& type : without_units) fields += type.second.size();
+    if (fields > 0)
+        glog.is_warn() &&
+            glog << fields << " numeric fields of " << without_units.size()
+                 << " message types have no units, as they have no (dccl.field).udunits or "
+                    "cf_variable: use -v to list them"
+                 << std::endl;
+    if (glog.is_verbose())
+    {
+        for (const auto& type : without_units)
+        {
+            glog << type.first << ": no 'units' attribute written for";
+            for (const auto& field : type.second) glog << " " << field;
+            glog << std::endl;
+        }
+    }
+}
+#endif
 
 void goby::apps::middleware::LogTool::create_rules()
 {

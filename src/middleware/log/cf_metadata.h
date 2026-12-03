@@ -49,7 +49,10 @@ constexpr const char* unix_epoch = "1970-01-01T00:00:00Z";
 
 using Attributes = std::vector<std::pair<std::string, std::string>>;
 
-/// \brief True if `udunits` is a unit of time that Resolver recognizes (e.g. "s", "ms", "microsecond", "hours")
+/// \brief The length in seconds of a unit of time that Resolver recognizes (e.g. "s", "ms", "microsecond", "hours"), or 0 for any other unit
+double time_unit_seconds(const std::string& udunits);
+
+/// \brief True if `udunits` is a unit of time that Resolver recognizes
 bool is_time_unit(const std::string& udunits);
 
 /// \brief The CF attributes of one field

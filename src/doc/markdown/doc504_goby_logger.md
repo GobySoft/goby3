@@ -255,6 +255,79 @@ cf_variable {
 
 `-v` lists the numeric fields written without units.
 
+### NetCDF
+
+[NetCDF](https://www.unidata.ucar.edu/software/netcdf/) files that follow the [Climate and Forecast (CF) conventions](https://cfconventions.org) carry their units, times and positions in a form that tools such as xarray, MATLAB, Panoply and ncview understand. This format needs Goby built with the NetCDF C library (`libnetcdf-dev`), and DCCL 5.2 or newer for the units.
+
+```
+goby log convert /var/log/goby --format NETCDF
+```
+
+The default extension is `.nc`; `ncdump -h myfile.nc` shows what a file holds.
+
+![A message type's entries as a NetCDF group](images/log_convert_netcdf.svg)
+
+| In the log | In the file |
+|---|---|
+| Group, then message type | Two nested NetCDF groups, named with letters, digits and underscores (`acme_ctd`). The original names are the `goby_group` and `goby_type` attributes |
+| Time logged | `log_time`, in microseconds since the Unix epoch: the group's coordinate and unlimited dimension |
+| Field | Variable with a value for each entry. An unset optional field is the variable's `_FillValue` (a string is its default) |
+| Embedded message | Its fields, named with `_` (`fix_lat`) |
+| Repeated field | A further dimension (`ping_index`) as long as the largest count, shared by the fields of a repeated message |
+| Enumeration, bool | Integer with the CF `flag_values` and `flag_meanings` attributes |
+| String | NetCDF string |
+| Bytes | `ubyte` array padded to the longest value, with a `_size` variable for the lengths |
+| Protobuf descriptors | Left out, as for HDF5 |
+
+A name already taken in its group gets a trailing underscore (a field called `log_time` is written as `log_time_`), with a warning.
+
+Each variable's attributes come from the field's options, or from `cf_variable` in the configuration, as described [for HDF5](#units-and-standard-names). NetCDF uses all of `(goby.field).cf`:
+
+| Attribute | From |
+|---|---|
+| `units` | `(dccl.field).udunits`, as declared |
+| `standard_name` | `cf.standard_name` |
+| `long_name` | `cf.long_name`, otherwise the field's `description` |
+| `positive` | `cf.positive` (`UP` or `DOWN`), for a vertical coordinate. Assumed for the standard names `depth`, `altitude` and `height` |
+| any other | `cf { attribute { name: "comment" value: "..." } }` |
+| `goby_default` | The field's default, if it declares one |
+
+`cf.omit` leaves a field (or with `(goby.msg).cf.omit` a message type) out of the file. `goby log convert` warns of the number of numeric fields written without units, and `-v` lists them.
+
+#### Time coordinate
+
+A message type that holds its own time (when a sample was taken, rather than when it was logged) can use it as the coordinate in place of `log_time`:
+
+```protobuf
+message CTD
+{
+    option (goby.msg).cf.time_field = "header.time";
+    ...
+}
+```
+
+or, in the configuration, `cf_message { type: "acme.protobuf.CTD" cf { time_field: "header.time" } }`. The field must be a singular numeric field with a unit of time (`s`, `ms`, `microsecond`, ...), and holds a time since the Unix epoch. The coordinate is then named for the field (`header_time`), the entries are ordered by it, and `log_time` remains as an ordinary variable. An entry that doesn't set the field takes the time it was logged.
+
+CF requires a coordinate to increase from each entry to the next. `goby log convert` warns of the entries that don't: those with the same time as the one before, or whose time is earlier than entries already written out to bound memory.
+
+#### Position
+
+A message type with fields that have the standard names `latitude` and `longitude`, one value per entry, is written as a CF [trajectory](https://cfconventions.org/Data/cf-conventions/cf-conventions-1.9/cf-conventions.html#trajectory-data): these fields (and the first vertical field, if any) are the `coordinates` of the group's other variables, so that each value has a position as well as a time. Other groups are plain time series.
+
+#### Options
+
+- `netcdf_attribute { name: "title" value: "AUV 1 mission 12" }` adds a global attribute (`title`, `institution`, `summary`, ...) to those that are written by default: `Conventions`, `source`, `history`, `date_created`, `time_coverage_start` and `time_coverage_end`.
+- `--netcdf_compression_level` (1 to 9) compresses the variables. It is off by default.
+- `--netcdf_max_buffer_mb` (default 32) bounds the memory used to buffer messages, as `--hdf5_max_buffer_mb` does.
+
+For example, to read one group with [xarray](https://xarray.dev):
+
+```python
+import xarray as xr
+ctd = xr.open_dataset("myfile.nc", group="/acme_ctd/acme_protobuf_CTD")
+ctd.temperature.plot()
+```
+
 ### Selecting entries
 
 By default every entry is converted. `--type_regex` and `--group_regex` (must match) and `--exclude_type_regex` and `--exclude_group_regex` (must not match) select entries by type and group. After them, `condition`, `rule` and `default_action` choose entries exactly as in [goby_logger's rules](#logging-rules), so a full log can be cut down offline to what a rule-based log would have kept from the same messages (`max_frequency` windows are aligned to the clock, so the same entries are kept). Each condition is updated from every entry on its group and type, even one the regexes exclude, and starts from `initial` in each input file. Conditions and rules are easiest to give in a configuration file (`-c convert.pb.cfg`), but can also be given on the command line:

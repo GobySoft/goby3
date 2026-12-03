@@ -55,6 +55,10 @@
 #include <google/protobuf/descriptor.pb.h>
 #include <google/protobuf/text_format.h>
 
+#ifdef HAS_NETCDF
+#include <netcdf.h>
+#endif
+
 #include "goby/middleware/log/dccl_log_plugin.h"
 #include "goby/middleware/log/log_entry.h"
 #include "goby/middleware/log/protobuf_log_plugin.h"
@@ -78,8 +82,7 @@ using ConvertConfig = goby::apps::middleware::protobuf::LogConvertToolConfig;
 namespace tpb = goby::test::middleware::log_convert::protobuf;
 
 #define CHECK(x)                                                                            \
-    do                                                                                      \
-    {                                                                                       \
+    do {                                                                                    \
         if (!(x))                                                                           \
         {                                                                                   \
             std::cerr << __FILE__ << ":" << __LINE__ << ": CHECK failed: " #x << std::endl; \
@@ -645,6 +648,63 @@ void test_json_output()
         CHECK(l["_utime_"].is_number() && l["_type_"].is_string() && l["_scheme_"].is_number());
 }
 
+// 'goby log convert --format NETCDF' end to end. The contents of the file are tested in detail by
+// goby_test_middleware_netcdf_writer.
+void test_netcdf_output()
+{
+#ifdef HAS_NETCDF
+    CHECK(run("goby log convert full.goby --format NETCDF --netcdf_attribute 'name: \"title\" "
+              "value: \"Test log\"' --cf_variable 'type: "
+              "\"goby.test.middleware.log_convert.protobuf.Sample\" field: \"value\" udunits: "
+              "\"m\" cf { standard_name: \"depth\" }'") == 0);
+
+    int ncid = -1;
+    CHECK(nc_open((dir / "full.nc").c_str(), NC_NOWRITE, &ncid) == NC_NOERR);
+    auto text_attribute = [](int id, int varid, const char* name)
+    {
+        std::size_t length = 0;
+        CHECK(nc_inq_attlen(id, varid, name, &length) == NC_NOERR);
+        std::string value(length, '\0');
+        CHECK(nc_get_att_text(id, varid, name, &value[0]) == NC_NOERR);
+        return value;
+    };
+    CHECK(text_attribute(ncid, NC_GLOBAL, "Conventions") == "CF-1.9");
+    CHECK(text_attribute(ncid, NC_GLOBAL, "title") == "Test log");
+    CHECK(text_attribute(ncid, NC_GLOBAL, "history").find("goby log convert --format NETCDF") !=
+          std::string::npos);
+
+    // the Protobuf and DCCL entries are written, each group and type as a NetCDF group
+    int group = -1, type_group = -1, dimid = -1, varid = -1;
+    std::size_t rows = 0;
+    CHECK(nc_inq_grp_ncid(ncid, "test_dccl", &group) == NC_NOERR);
+    CHECK(nc_inq_grp_ncid(ncid, "test_slow", &group) == NC_NOERR);
+    CHECK(nc_inq_grp_ncid(ncid, "test_fast", &group) == NC_NOERR);
+    CHECK(nc_inq_grp_ncid(group, "goby_test_middleware_log_convert_protobuf_Sample", &type_group) ==
+          NC_NOERR);
+    CHECK(nc_inq_dimid(type_group, "log_time", &dimid) == NC_NOERR);
+    CHECK(nc_inq_dimlen(type_group, dimid, &rows) == NC_NOERR);
+    CHECK(rows == 100);
+
+    std::vector<double> value(rows);
+    CHECK(nc_inq_varid(type_group, "value", &varid) == NC_NOERR);
+    CHECK(nc_get_var_double(type_group, varid, value.data()) == NC_NOERR);
+    CHECK(value[0] == 0 && value[99] == 49.5);
+    CHECK(text_attribute(type_group, varid, "units") == "m");
+    CHECK(text_attribute(type_group, varid, "standard_name") == "depth");
+    CHECK(nc_close(ncid) == NC_NOERR);
+
+    // the selection options apply as they do to the other formats
+    CHECK(run("goby log convert full.goby --format NETCDF -o slow.nc --group_regex 'test::slow' "
+              "--netcdf_compression_level 4 --netcdf_max_buffer_mb 0") == 0);
+    CHECK(nc_open((dir / "slow.nc").c_str(), NC_NOWRITE, &ncid) == NC_NOERR);
+    CHECK(nc_inq_grp_ncid(ncid, "test_slow", &group) == NC_NOERR);
+    CHECK(nc_inq_grp_ncid(ncid, "test_fast", &group) != NC_NOERR);
+    CHECK(nc_close(ncid) == NC_NOERR);
+#else
+    CHECK(run("goby log convert full.goby --format NETCDF") != 0);
+#endif
+}
+
 int main(int argc, char* argv[])
 {
     goby::glog.add_stream(goby::util::logger::WARN, &std::cerr);
@@ -668,6 +728,7 @@ int main(int argc, char* argv[])
     test_failed_conversion();
     test_short_debug_string();
     test_json_output();
+    test_netcdf_output();
 
     std::cout << slurp(dir / "summary.txt");
     fs::remove_all(dir);

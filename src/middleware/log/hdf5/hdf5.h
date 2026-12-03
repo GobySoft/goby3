@@ -156,30 +156,10 @@ class Writer : private log::hierarchical::Backend
                       const std::vector<std::string>& data, const std::vector<hsize_t>& hs,
                       const std::string& default_value);
 
-    // HDF5 stores whole chunks: inner dimensions get up to 1/8 headroom, as a dataset written in
-    // parts may widen; rows are chunk_length, or without one about 64 KiB per chunk, but no more
-    // than the rows written now, as a collection may be written early with fewer
     void set_chunk_dimensions(std::vector<hsize_t>& chunkhs, std::size_t element_bytes) const
     {
-        std::size_t row_bytes = element_bytes;
-        for (auto it = chunkhs.begin() + 1, end = chunkhs.end(); it != end; ++it)
-        {
-            hsize_t step = 1;
-            while (step * 16 <= *it) step *= 2;
-            *it = std::max<hsize_t>(1, (*it + step - 1) / step * step);
-            row_bytes *= *it;
-        }
-
-        auto& rows = chunkhs.front();
-        if (use_chunks_)
-        {
-            rows = std::max<hsize_t>(1, std::min<hsize_t>(chunk_length_, rows));
-        }
-        else
-        {
-            constexpr std::size_t target_chunk_bytes = 64 * 1024;
-            rows = std::max<hsize_t>(1, std::min<hsize_t>(rows, target_chunk_bytes / row_bytes));
-        }
+        log::hierarchical::set_chunk_dimensions<hsize_t>(
+            chunkhs, element_bytes, use_chunks_ ? std::max<hsize_t>(1, chunk_length_) : 0);
     }
 
     std::string dim_str(const std::vector<hsize_t>& hs)

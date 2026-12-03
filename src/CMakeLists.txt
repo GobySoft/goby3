@@ -117,6 +117,35 @@ if(enable_hdf5)
   add_definitions(-DHAS_HDF5)
 endif()
 
+## NetCDF
+# by path rather than netCDF's imported target, which libgoby's exported link interface would then
+# name, failing find_package(goby) in projects that have not found netCDF themselves
+find_path(NETCDF_INCLUDE_DIR netcdf.h)
+find_library(NETCDF_LIBRARY netcdf)
+if(NETCDF_INCLUDE_DIR AND NETCDF_LIBRARY)
+  set(netCDF_FOUND TRUE)
+  set(NETCDF_LIBRARIES ${NETCDF_LIBRARY})
+  include_directories(SYSTEM ${NETCDF_INCLUDE_DIR})
+endif()
+set(NETCDF_DOC_STRING "Enable NetCDF (CF conventions) output for 'goby log convert' (requires libnetcdf-dev: https://www.unidata.ucar.edu/software/netcdf, and DCCL 5.2 or newer for the units)")
+if(netCDF_FOUND AND DCCL_HAS_UDUNITS)
+  option(enable_netcdf ${NETCDF_DOC_STRING} ON)
+else()
+  option(enable_netcdf ${NETCDF_DOC_STRING} OFF)
+  if(netCDF_FOUND)
+    message(">> setting enable_netcdf to OFF as DCCL does not support (dccl.field).udunits, so the files would have no units ... if you need this functionality: 1) install DCCL 5.2 or newer, built with UDUNITS-2; 2) run cmake -Denable_netcdf=ON")
+  else()
+    message(">> setting enable_netcdf to OFF ... if you need this functionality: 1) install libnetcdf-dev; 2) run cmake -Denable_netcdf=ON")
+  endif()
+endif()
+
+if(enable_netcdf)
+  if(NOT netCDF_FOUND)
+    message(FATAL_ERROR "enable_netcdf is ON but the NetCDF C library was not found")
+  endif()
+  add_definitions(-DHAS_NETCDF)
+endif()
+
 ## yaml-cpp
 find_package(yaml-cpp QUIET)
 set(YAML_DOC_STRING "Enable YAML test files for 'goby zeromq test' and 'goby udpm test' (requires libyaml-cpp-dev)")
@@ -335,6 +364,10 @@ endif()
 
 if(enable_hdf5)
   target_link_libraries(goby ${HDF5_CXX_LIBRARIES})
+endif()
+
+if(enable_netcdf)
+  target_link_libraries(goby ${NETCDF_LIBRARIES})
 endif()
 
 set_target_properties(goby PROPERTIES VERSION "${GOBY_VERSION}" SOVERSION "${GOBY_SOVERSION}")
