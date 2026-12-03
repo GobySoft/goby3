@@ -33,6 +33,7 @@
 #include <map>             // for map
 #include <stdexcept>       // for runtime_error
 #include <string>          // for string, allocator, operator+, ope...
+#include <unordered_map>   // for unordered_map
 #include <utility>         // for move
 #include <vector>          // for vector
 
@@ -252,6 +253,18 @@ class LogContext
     uint<LogEntry::version_bytes_>::type version_{LogEntry::invalid_version};
     int current_version_{LogEntry::compiled_current_version};
     goby::time::SystemClock::time_point writing_timestamp_;
+
+    // names and filter of each (scheme, group index, type index) read
+    struct ReadIndex
+    {
+        std::string group;
+        std::string type;
+        bool group_found;
+        bool type_found;
+        bool filtered;
+    };
+    std::unordered_map<std::uint64_t, ReadIndex> read_indexes_;
+    std::size_t read_indexes_filter_count_{0};
 };
 
 } // namespace log

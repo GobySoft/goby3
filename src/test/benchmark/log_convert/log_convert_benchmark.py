@@ -49,8 +49,8 @@ def output_path(work_dir, log, case):
     return os.path.join(work_dir, f"{stem}.{case}{EXTENSIONS[case_format(case)]}")
 
 
-# `goby log convert` exits 0 even when its goby_log_tool child fails (e.g. is OOM-killed), so
-# runs go through this stand-in, which records the child's exit status
+# before Goby 3.8.0 `goby log convert` exited 0 even when its goby_log_tool child failed (e.g. was
+# OOM-killed), so runs go through this stand-in, which records the child's exit status
 LOG_TOOL_SHIM = """#!/bin/sh
 "$GOBY_BENCHMARK_LOG_TOOL" "$@"
 rc=$?
@@ -381,6 +381,15 @@ def compare_hdf5(a, b):
     return compare_hdf5_h5py(a, b)
 
 
+def arrays_equal(a, b):
+    import numpy
+
+    a, b = numpy.asarray(a), numpy.asarray(b)
+    # NaN (e.g. a field's default) equals NaN
+    floats = a.dtype.kind == "f" and b.dtype.kind == "f"
+    return a.shape == b.shape and numpy.array_equal(a, b, equal_nan=floats)
+
+
 def compare_hdf5_h5py(a, b):
     import h5py
     import numpy
@@ -399,10 +408,10 @@ def compare_hdf5_h5py(a, b):
                 if oa.shape != ob.shape or oa.dtype != ob.dtype:
                     diffs.append(f"  {name}: shape/dtype {oa.shape}/{oa.dtype} vs "
                                  f"{ob.shape}/{ob.dtype}")
-                elif not numpy.array_equal(oa[()], ob[()], equal_nan=oa.dtype.kind == "f"):
+                elif not arrays_equal(oa[()], ob[()]):
                     diffs.append(f"  {name}: values differ")
             if sorted(oa.attrs) != sorted(ob.attrs) or not all(
-                    numpy.array_equal(oa.attrs[k], ob.attrs[k]) for k in oa.attrs):
+                    arrays_equal(oa.attrs[k], ob.attrs[k]) for k in oa.attrs):
                 diffs.append(f"  {name}: attributes differ")
             if len(diffs) >= 3:
                 break
@@ -581,9 +590,7 @@ def cmd_profile(args):
 def cmd_smoke(args):
     os.makedirs(args.work_dir, exist_ok=True)
     log = os.path.join(args.work_dir, "smoke.goby")
-    # not a whole number of seconds: goby_log_tool crashes in chunked HDF5 mode when a stream's
-    # entry count is an exact multiple of the chunk length
-    subprocess.run([args.generator, "--output", log, "--duration", "20.5"], check=True)
+    subprocess.run([args.generator, "--output", log, "--duration", "20"], check=True)
     print_header()
     results = run_cases([args.goby], [log], list(CASES), [args.work_dir], 1, False, False)
     results_path = os.path.join(args.work_dir, "results.json")

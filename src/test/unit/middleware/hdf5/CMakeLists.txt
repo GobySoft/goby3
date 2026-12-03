@@ -8,3 +8,8 @@ target_link_libraries(goby_hdf5test goby dccl goby_test_proto_messages)
 add_executable(goby_test_hdf5 test.cpp)
 target_link_libraries(goby_test_hdf5 goby)
 add_test(goby_test_hdf5 ${goby_BIN_DIR}/goby_test_hdf5)
+
+protobuf_generate_cpp_dccl(WRITER_PROTO_SRCS WRITER_PROTO_HDRS writer_test.proto)
+add_executable(goby_test_hdf5_writer writer_test.cpp ${WRITER_PROTO_SRCS} ${WRITER_PROTO_HDRS})
+target_link_libraries(goby_test_hdf5_writer goby ${HDF5_LIBRARIES})
+add_test(goby_test_hdf5_writer ${goby_BIN_DIR}/goby_test_hdf5_writer)

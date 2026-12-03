@@ -25,12 +25,19 @@
 #if __has_include(<boost/process/v1.hpp>)
 #include <boost/process/v1.hpp>
 #endif
+#include <csignal>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <map>
 #include <sstream>
 #include <thread>
 #include <tuple>
+
+#include <sys/wait.h>
+#include <unistd.h>
 
 #include <boost/date_time/posix_time/posix_time.hpp>
 
@@ -54,6 +61,7 @@ goby::apps::middleware::UnifiedLogTool::UnifiedLogTool()
         app_cfg().app().binary(), app_cfg().app().tool_cfg(),
         goby::apps::middleware::protobuf::UnifiedLogToolConfig::Action_descriptor());
 
+    int exit_code = 0;
     if (!tool_helper.perform_action(app_cfg().action()))
     {
         switch (app_cfg().action())
@@ -85,13 +93,15 @@ goby::apps::middleware::UnifiedLogTool::UnifiedLogTool()
                 break;
 
             case goby::apps::middleware::protobuf::UnifiedLogToolConfig::convert:
-                tool_helper.run_subtool<goby::apps::middleware::LogConvertTool,
-                                        goby::apps::middleware::LogConvertToolConfigurator>();
+                exit_code =
+                    tool_helper.run_subtool<goby::apps::middleware::LogConvertTool,
+                                            goby::apps::middleware::LogConvertToolConfigurator>();
                 break;
 
             case goby::apps::middleware::protobuf::UnifiedLogToolConfig::summary:
-                tool_helper.run_subtool<goby::apps::middleware::LogSummaryTool,
-                                        goby::apps::middleware::LogSummaryToolConfigurator>();
+                exit_code =
+                    tool_helper.run_subtool<goby::apps::middleware::LogSummaryTool,
+                                            goby::apps::middleware::LogSummaryToolConfigurator>();
                 break;
 
             default:
@@ -100,8 +110,26 @@ goby::apps::middleware::UnifiedLogTool::UnifiedLogTool()
         }
     }
 
-    quit(0);
+    quit(exit_code);
 }
+
+namespace
+{
+std::string find_on_path(const std::string& name)
+{
+    const char* path = std::getenv("PATH");
+    std::stringstream dirs(path ? path : "");
+    std::string dir;
+    while (std::getline(dirs, dir, ':'))
+    {
+        auto candidate = std::filesystem::path(dir.empty() ? "." : dir) / name;
+        std::error_code ec;
+        if (std::filesystem::is_regular_file(candidate, ec) && access(candidate.c_str(), X_OK) == 0)
+            return candidate.string();
+    }
+    return {};
+}
+} // namespace
 
 goby::apps::middleware::LogConvertTool::LogConvertTool()
     : goby::middleware::ToolSharedLibraryLoader(app_cfg().load_shared_library())
@@ -110,9 +138,21 @@ goby::apps::middleware::LogConvertTool::LogConvertTool()
     for (int i = 0, n = app_cfg().input_file_size(); i < n; ++i)
         input_files.push_back(app_cfg().input_file(i));
 
-    std::list<bp::child> children;
+    struct Job
+    {
+        std::string input_file;
+        bp::child child;
+    };
+    std::list<Job> jobs;
+    std::vector<std::string> failed;
 
-    auto start_job = [this, &children](std::string input_file)
+    // resolved here, as Boost.Process 1.74 skips the first PATH directory when given a command
+    // string, and its search_path() needs Boost.Filesystem
+    const std::string log_tool = find_on_path("goby_log_tool");
+    if (log_tool.empty())
+        glog.is_die() && glog << "Could not find goby_log_tool on the PATH" << std::endl;
+
+    auto start_job = [this, &jobs, &log_tool](std::string input_file)
     {
         bp::opstream in;
         std::string in_str;
@@ -121,9 +161,12 @@ goby::apps::middleware::LogConvertTool::LogConvertTool()
         child_cfg.add_input_file(input_file);
         google::protobuf::TextFormat::PrintToString(child_cfg, &in_str);
         std::string name = input_file;
-        children.emplace_back("goby_log_tool --app_name=" + name +
-                                  " --binary=\"goby log convert\" -c -",
-                              bp::std_in < in);
+        jobs.push_back(
+            {input_file,
+             bp::child(bp::exe = log_tool,
+                       bp::args = std::vector<std::string>{"--app_name=" + name,
+                                                           "--binary=goby log convert", "-c", "-"},
+                       bp::std_in < in)});
         in << in_str;
     };
 
@@ -136,13 +179,37 @@ goby::apps::middleware::LogConvertTool::LogConvertTool()
         input_files.pop_front();
     }
 
-    while (!children.empty())
+    while (!jobs.empty())
     {
-        for (auto it = children.begin(); it != children.end();)
+        for (auto it = jobs.begin(); it != jobs.end();)
         {
-            if (!it->running())
+            if (!it->child.running())
             {
-                it = children.erase(it);
+                int status = it->child.native_exit_code();
+                std::string reason;
+                if (WIFEXITED(status))
+                {
+                    if (WEXITSTATUS(status) != 0)
+                        reason = "exited with code " + std::to_string(WEXITSTATUS(status));
+                }
+                else if (WIFSIGNALED(status))
+                {
+                    reason = "was killed by signal " + std::to_string(WTERMSIG(status)) + " (" +
+                             strsignal(WTERMSIG(status)) + ")";
+                }
+                else
+                {
+                    reason = "ended with an unknown status";
+                }
+
+                if (!reason.empty())
+                {
+                    std::cerr << "Conversion of " << it->input_file << " failed: goby_log_tool "
+                              << reason << std::endl;
+                    failed.push_back(it->input_file);
+                }
+
+                it = jobs.erase(it);
                 if (!input_files.empty())
                 {
                     start_job(input_files.front());
@@ -157,7 +224,15 @@ goby::apps::middleware::LogConvertTool::LogConvertTool()
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
 
-    quit(0);
+    if (!failed.empty())
+    {
+        std::cerr << failed.size() << " of " << app_cfg().input_file_size()
+                  << " conversions failed:";
+        for (const auto& f : failed) std::cerr << " " << f;
+        std::cerr << std::endl;
+    }
+
+    quit(failed.empty() ? 0 : EXIT_FAILURE);
 }
 
 void goby::apps::middleware::expand_log_input_files(

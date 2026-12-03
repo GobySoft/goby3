@@ -177,6 +177,8 @@ If you have a lot of logs and want to make use of multiple CPU cores:
 goby log convert -j16 /var/log/goby
 ```
 
+If any file fails to convert (for example, `goby_log_tool` runs out of memory), `goby log convert` names it, finishes the other files and exits non-zero.
+
 ### JSON
 
 To use a non-default output, simply use the `--format` parameter:
@@ -210,6 +212,12 @@ To inspect a single file using `h5dump` you could run something like:
 ```
 goby log convert /var/log/goby/myfile.goby --format HDF5 && h5dump /var/log/goby/myfile.h5
 ```
+
+Each group and message type becomes an HDF5 group, and each field a dataset with one row per message: repeated fields add a dimension (the largest repeat count), and strings and bytes are fixed-width character arrays (the longest value), with a `_size` dataset for their lengths.
+
+Messages are buffered so that each dataset can be written at once. `--hdf5_max_buffer_mb` (default 32) bounds the estimated memory this takes: past it, the message type holding the most is written out, and its datasets are chunked so later messages can be appended. `--hdf5_chunk_length` also writes each message type every so many messages; `--hdf5_compression_level` compresses the chunks. `--hdf5_max_buffer_mb 0` holds every message until the end (or the chunk length), as before Goby 3.8.0.
+
+Protobuf descriptors are left out: fields whose type comes from `google/protobuf/descriptor.proto`, such as the `FileDescriptorProto`s in an intervehicle `Subscription`'s `metadata`, and entries of these types. They can be large, and the log carries the descriptors anyway. `--hdf5_include_descriptors` writes them.
 
 ### Selecting entries
 

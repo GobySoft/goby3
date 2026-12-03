@@ -42,11 +42,13 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <iostream>
 #include <limits>
+#include <random>
 #include <set>
 #include <sstream>
 
@@ -513,6 +515,136 @@ void test_summary(const std::vector<Raw>& entries)
             CHECK(s["entries"] == 200);
 }
 
+// ProtobufPlugin::short_debug_string (used for DEBUG_TEXT) prints exactly what
+// Message::ShortDebugString does, here for special values, random bit patterns and short decimals
+void test_short_debug_string()
+{
+    std::vector<float> floats = {0.0f,
+                                 -0.0f,
+                                 1.0f,
+                                 0.1f,
+                                 1e-45f,
+                                 1e-40f,
+                                 std::numeric_limits<float>::min(),
+                                 std::numeric_limits<float>::max(),
+                                 std::numeric_limits<float>::lowest(),
+                                 std::numeric_limits<float>::infinity(),
+                                 -std::numeric_limits<float>::infinity(),
+                                 std::numeric_limits<float>::quiet_NaN()};
+    std::vector<double> doubles = {0.0,
+                                   -0.0,
+                                   0.1,
+                                   0.1 + 0.2,
+                                   5e-324,
+                                   1e-310,
+                                   std::numeric_limits<double>::min(),
+                                   std::numeric_limits<double>::max(),
+                                   std::numeric_limits<double>::lowest(),
+                                   std::numeric_limits<double>::infinity(),
+                                   -std::numeric_limits<double>::infinity(),
+                                   std::numeric_limits<double>::quiet_NaN()};
+
+    std::mt19937_64 rng(1);
+    for (int i = 0; i < 200000; ++i)
+    {
+        std::uint64_t bits = rng();
+        std::uint32_t bits32 = static_cast<std::uint32_t>(bits);
+        float f;
+        double d;
+        std::memcpy(&f, &bits32, sizeof(f));
+        std::memcpy(&d, &bits, sizeof(d));
+        floats.push_back(f);
+        doubles.push_back(d);
+        floats.push_back(static_cast<float>(i) / 1000);
+        doubles.push_back(static_cast<double>(i) / 1000 - 100);
+    }
+
+    goby::middleware::log::ProtobufPlugin plugin;
+    for (std::size_t begin = 0; begin < floats.size(); begin += 1000)
+    {
+        tpb::Floats msg;
+        for (std::size_t i = begin; i < std::min(begin + 1000, floats.size()); ++i)
+        {
+            msg.add_f(floats[i]);
+            msg.add_d(doubles[i]);
+        }
+        CHECK(plugin.short_debug_string(msg) == msg.ShortDebugString());
+    }
+}
+
+// goby log convert exits non-zero when one of its goby_log_tool children fails, after
+// converting the other files of the batch
+void test_failed_conversion()
+{
+    fs::create_directories(dir / "batch");
+    fs::copy_file(dir / "full.goby", dir / "batch" / "one.goby");
+    fs::copy_file(dir / "full.goby", dir / "batch" / "two.goby");
+    // a directory in the way of two.goby's output, so its goby_log_tool cannot open it
+    fs::create_directories(dir / "two_subset.goby");
+
+    CHECK(run("goby log convert batch --format GOBY -j2") != 0);
+    CHECK(fs::is_regular_file(dir / "one_subset.goby"));
+    check_same(read_raw(dir / "one_subset.goby"), read_raw(dir / "full.goby"));
+}
+
+// JSON keeps going past a message missing required fields, a message that does not parse, and an
+// entry holding two DCCL messages, writing one line for each
+void test_json_output()
+{
+    using ms = std::chrono::milliseconds;
+    std::vector<Raw> entries;
+
+    tpb::Required partial;
+    partial.set_b(7);
+    std::vector<unsigned char> partial_bytes(partial.ByteSizeLong());
+    partial.SerializePartialToArray(partial_bytes.data(), partial_bytes.size());
+    entries.push_back({MarshallingScheme::PROTOBUF, "test::required",
+                       tpb::Required::descriptor()->full_name(), t0, partial_bytes});
+
+    entries.push_back({MarshallingScheme::PROTOBUF,
+                       "test::bad",
+                       tpb::Sample::descriptor()->full_name(),
+                       t0 + ms(10),
+                       {0xff, 0xff, 0xff}});
+
+    std::vector<unsigned char> two_dccl;
+    for (int n : {3, 4})
+    {
+        tpb::DCCLSample d;
+        d.set_n(n);
+        auto bytes =
+            goby::middleware::SerializerParserHelper<tpb::DCCLSample,
+                                                     MarshallingScheme::DCCL>::serialize(d);
+        two_dccl.insert(two_dccl.end(), bytes.begin(), bytes.end());
+    }
+    entries.push_back({MarshallingScheme::DCCL, "test::dccl",
+                       tpb::DCCLSample::descriptor()->full_name(), t0 + ms(20), two_dccl});
+
+    tpb::Sample s;
+    s.set_n(5);
+    entries.push_back({MarshallingScheme::PROTOBUF, "test::fast",
+                       tpb::Sample::descriptor()->full_name(), t0 + ms(30), encode(s)});
+
+    write_log(dir / "json_cases.goby", entries);
+    CHECK(run("goby log convert json_cases.goby --format JSON") == 0);
+
+    std::vector<nlohmann::json> lines;
+    std::stringstream ss(slurp(dir / "json_cases.json"));
+    for (std::string line; std::getline(ss, line);) lines.push_back(nlohmann::json::parse(line));
+
+    CHECK(lines.size() == 5);
+    CHECK(lines[0]["_group_"] == "test::required");
+    CHECK(lines[0]["b"] == 7);
+    CHECK(!lines[0].contains("a"));
+    CHECK(lines[1]["_group_"] == "test::bad");
+    CHECK(lines[1].contains("_error_"));
+    CHECK(lines[2]["_group_"] == "test::dccl" && lines[2]["n"] == 3);
+    CHECK(lines[3]["_group_"] == "test::dccl" && lines[3]["n"] == 4);
+    CHECK(lines[4]["_group_"] == "test::fast" && lines[4]["n"] == 5);
+    for (const auto& l : lines)
+        CHECK(l["_utime_"].is_number() && l["_type_"].is_string() && l["_scheme_"].is_number());
+}
+
 int main(int argc, char* argv[])
 {
     goby::glog.add_stream(goby::util::logger::WARN, &std::cerr);
@@ -533,6 +665,9 @@ int main(int argc, char* argv[])
     test_rule_errors();
     test_goby_output(entries);
     test_summary(entries);
+    test_failed_conversion();
+    test_short_debug_string();
+    test_json_output();
 
     std::cout << slurp(dir / "summary.txt");
     fs::remove_all(dir);

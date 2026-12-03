@@ -89,6 +89,22 @@ message LogConvertToolConfig
         cfg { action: ADVANCED }
     }];
 
+    optional bool hdf5_include_descriptors = 34 [
+        default = false,
+        (goby.field) = {
+            description: "Write Protobuf descriptors to HDF5: fields whose type is from google/protobuf/descriptor.proto (e.g. the FileDescriptorProtos in intervehicle Subscription metadata) and entries of these types, which are otherwise left out"
+            cfg { action: ADVANCED }
+        }
+    ];
+
+    optional int32 hdf5_max_buffer_mb = 35 [
+        default = 32,
+        (goby.field) = {
+            description: "Bound on the memory used to buffer messages for HDF5: when the estimate for all buffered messages exceeds this many MB, the largest message type is written out (making its datasets chunked). 0 holds every message until the end (or until --hdf5_chunk_length)"
+            cfg { action: ADVANCED }
+        }
+    ];
+
     repeated string load_shared_library = 40
         [(goby.field).description =
              "Load a shared library (e.g., to load Protobuf files)"];

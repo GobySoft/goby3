@@ -22,12 +22,14 @@
 // along with Goby.  If not, see <http://www.gnu.org/licenses/>.
 
 #include <algorithm>                       // for max
+#include <cstdio>                          // for snprintf
 #include <dccl/dynamic_protobuf_manager.h> // for Dynami...
 #include <dlfcn.h>                         // for dlclose
 #include <map>                             // for map
 #include <memory>                          // for unique...
 #include <ostream>                         // for operat...
 #include <regex>
+#include <sstream>
 #include <string>  // for operat...
 #include <unordered_map>
 #include <utility> // for pair
@@ -54,6 +56,37 @@
 #include "goby/middleware/log/protobuf_log_plugin.h" // for Protob...
 
 using goby::glog;
+
+namespace
+{
+// as streaming the boost::posix_time::ptime ("%Y-%b-%d %H:%M:%S%F"), without the stream's locale and facets
+std::string time_str(goby::time::SystemClock::time_point t)
+{
+    auto pt = goby::time::convert<boost::posix_time::ptime>(t);
+    if (pt.is_special())
+    {
+        std::stringstream ss;
+        ss << pt;
+        return ss.str();
+    }
+
+    static const char* const months[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                         "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    const auto ymd = pt.date().year_month_day();
+    const auto tod = pt.time_of_day();
+    char buffer[64];
+    int n = std::snprintf(buffer, sizeof(buffer), "%d-%s-%02d %02d:%02d:%02d",
+                          static_cast<int>(ymd.year), months[ymd.month - 1],
+                          static_cast<int>(ymd.day), static_cast<int>(tod.hours()),
+                          static_cast<int>(tod.minutes()), static_cast<int>(tod.seconds()));
+    if (auto fractional = tod.fractional_seconds())
+        n += std::snprintf(
+            buffer + n, sizeof(buffer) - n, ".%0*lld",
+            static_cast<int>(boost::posix_time::time_duration::num_fractional_digits()),
+            static_cast<long long>(fractional));
+    return std::string(buffer, n);
+}
+} // namespace
 
 namespace goby
 {
@@ -97,6 +130,7 @@ class LogTool : public goby::middleware::Application<protobuf::LogConvertToolCon
 #endif
         rules_.reset();
         conditions_.reset();
+        plugins_.clear();
 
         dccl::DynamicProtobufManager::protobuf_shutdown();
         for (void* handle : dl_handles_) dlclose(handle);
@@ -124,6 +158,16 @@ class LogTool : public goby::middleware::Application<protobuf::LogConvertToolCon
         }
     }
     bool check_regexes(const goby::middleware::log::LogEntry& log_entry);
+    void write_json(const goby::middleware::log::LogEntry& log_entry, nlohmann::json& j)
+    {
+        j["_scheme_"] = log_entry.scheme();
+        j["_utime_"] = goby::time::convert<goby::time::MicroTime>(log_entry.timestamp()).value();
+        j["_strtime_"] = time_str(log_entry.timestamp());
+        j["_group_"] = log_entry.group();
+        j["_type_"] = log_entry.type();
+        f_out_ << j.dump() << '\n';
+    }
+    bool match_regexes(const goby::middleware::log::LogEntry& log_entry);
     void create_rules();
 
     struct Route
@@ -153,6 +197,9 @@ class LogTool : public goby::middleware::Application<protobuf::LogConvertToolCon
     std::regex group_regex_;
     std::regex exclude_type_regex_;
     std::regex exclude_group_regex_;
+    bool has_regex_;
+    // group -> type -> check_regexes result
+    std::unordered_map<std::string, std::unordered_map<std::string, bool>> regex_results_;
 
     std::unique_ptr<goby::middleware::log::LogConditions> conditions_;
     std::unique_ptr<goby::middleware::log::LogRules> rules_;
@@ -183,7 +230,9 @@ goby::apps::middleware::LogTool::LogTool()
       type_regex_(app_cfg().type_regex()),
       group_regex_(app_cfg().group_regex()),
       exclude_type_regex_(app_cfg().exclude_type_regex()),
-      exclude_group_regex_(app_cfg().exclude_group_regex())
+      exclude_group_regex_(app_cfg().exclude_group_regex()),
+      has_regex_(app_cfg().has_type_regex() || app_cfg().has_group_regex() ||
+                 app_cfg().has_exclude_type_regex() || app_cfg().has_exclude_group_regex())
 {
     if (app_cfg().app().binary() == "goby_log_tool")
         glog.is_warn() &&
@@ -215,7 +264,10 @@ goby::apps::middleware::LogTool::LogTool()
             h5_writer_ = std::make_unique<goby::middleware::hdf5::Writer>(
                 output_file_path_, app_cfg().write_hdf5_zero_length_dim(),
                 app_cfg().has_hdf5_chunk_length(), app_cfg().hdf5_chunk_length(),
-                app_cfg().has_hdf5_compression_level(), app_cfg().hdf5_compression_level());
+                app_cfg().has_hdf5_compression_level(), app_cfg().hdf5_compression_level(),
+                app_cfg().hdf5_include_descriptors(),
+                static_cast<std::size_t>(std::max(0, app_cfg().hdf5_max_buffer_mb())) * 1024 *
+                    1024);
             break;
 #endif
         default:
@@ -297,10 +349,8 @@ goby::apps::middleware::LogTool::LogTool()
                     {
                         auto debug_text_msg = plugin->second->debug_text_message(log_entry);
                         f_out_ << log_entry.scheme() << " | " << log_entry.group() << " | "
-                               << log_entry.type() << " | "
-                               << goby::time::convert<boost::posix_time::ptime>(
-                                      log_entry.timestamp())
-                               << " | " << debug_text_msg << std::endl;
+                               << log_entry.type() << " | " << time_str(log_entry.timestamp())
+                               << " | " << debug_text_msg << '\n';
                         break;
                     }
                     case protobuf::LogConvertToolConfig::HDF5:
@@ -314,14 +364,14 @@ goby::apps::middleware::LogTool::LogTool()
                     case protobuf::LogConvertToolConfig::JSON:
                     {
                         std::shared_ptr<nlohmann::json> j = plugin->second->json_message(log_entry);
-                        (*j)["_scheme_"] = log_entry.scheme();
-                        (*j)["_utime_"] =
-                            goby::time::convert<goby::time::MicroTime>(log_entry.timestamp())
-                                .value();
-                        (*j)["_strtime_"] = goby::time::str(log_entry.timestamp());
-                        (*j)["_group_"] = log_entry.group();
-                        (*j)["_type_"] = log_entry.type();
-                        f_out_ << j->dump() << std::endl;
+                        if (j->is_array())
+                        {
+                            for (auto& m : *j) write_json(log_entry, m);
+                        }
+                        else
+                        {
+                            write_json(log_entry, *j);
+                        }
                         break;
                     }
                     case protobuf::LogConvertToolConfig::GOBY: break;
@@ -338,12 +388,10 @@ goby::apps::middleware::LogTool::LogTool()
                 {
                     case protobuf::LogConvertToolConfig::DEBUG_TEXT:
                         f_out_ << log_entry.scheme() << " | " << log_entry.group() << " | "
-                               << log_entry.type() << " | "
-                               << goby::time::convert<boost::posix_time::ptime>(
-                                      log_entry.timestamp())
+                               << log_entry.type() << " | " << time_str(log_entry.timestamp())
                                << " | "
                                << "Unable to parse message of " << log_entry.data().size()
-                               << " bytes. Reason: " << e.what() << std::endl;
+                               << " bytes. Reason: " << e.what() << '\n';
                         break;
                     case protobuf::LogConvertToolConfig::HDF5:
                         // nothing useful to write to the HDF5 file
@@ -351,15 +399,9 @@ goby::apps::middleware::LogTool::LogTool()
                     case protobuf::LogConvertToolConfig::GOBY: break;
 
                     case protobuf::LogConvertToolConfig::JSON:
-                        auto j = std::make_shared<nlohmann::json>();
-                        (*j)["_scheme_"] = log_entry.scheme();
-                        (*j)["_utime_"] =
-                            goby::time::convert<goby::time::MicroTime>(log_entry.timestamp())
-                                .value();
-                        (*j)["_strtime_"] = goby::time::str(log_entry.timestamp());
-                        (*j)["_group_"] = log_entry.group();
-                        (*j)["_type_"] = log_entry.type();
-                        (*j)["_error_"] = "Could not parse message";
+                        nlohmann::json j;
+                        j["_error_"] = std::string("Could not parse message: ") + e.what();
+                        write_json(log_entry, j);
                         break;
                 }
             }
@@ -467,6 +509,19 @@ goby::apps::middleware::LogTool::route(const goby::middleware::log::LogEntry& lo
 }
 
 bool goby::apps::middleware::LogTool::check_regexes(
+    const goby::middleware::log::LogEntry& log_entry)
+{
+    if (!has_regex_)
+        return true;
+
+    auto& types = regex_results_[log_entry.group()];
+    auto it = types.find(log_entry.type());
+    if (it == types.end())
+        it = types.emplace(log_entry.type(), match_regexes(log_entry)).first;
+    return it->second;
+}
+
+bool goby::apps::middleware::LogTool::match_regexes(
     const goby::middleware::log::LogEntry& log_entry)
 {
     if (app_cfg().has_type_regex() && !std::regex_match(log_entry.type(), type_regex_))

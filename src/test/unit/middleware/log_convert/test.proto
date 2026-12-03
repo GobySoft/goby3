@@ -23,3 +23,15 @@ message DCCLSample
     };
     optional int32 n = 1 [(dccl.field) = { min: 0 max: 1000 }];
 }
+
+message Floats
+{
+    repeated float f = 1;
+    repeated double d = 2;
+}
+
+message Required
+{
+    required int32 a = 1;
+    optional int32 b = 2;
+}
