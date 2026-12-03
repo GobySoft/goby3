@@ -37,9 +37,11 @@ VERSION="${SERIES}.$(cmake_version_part PATCH)"
 
 if [[ -z "${BASE_TAG}" ]]; then
     # final releases only: pre-release tags (3.0.0_beta1) make no ABI promise
-    BASE_TAG="$(git -C "${SRC_DIR}" tag --list "${SERIES}.*" | grep -E "^${SERIES//./\\.}\.[0-9]+$" | sort -V | tail -n1 || true)"
+    # a tag on HEAD names this tree itself, not an earlier release to compare with
+    BASE_TAG="$(git -C "${SRC_DIR}" tag --list "${SERIES}.*" | grep -E "^${SERIES//./\\.}\.[0-9]+$" \
+        | grep -vxF -e "$(git -C "${SRC_DIR}" tag --points-at HEAD)" | sort -V | tail -n1 || true)"
     if [[ -z "${BASE_TAG}" ]]; then
-        echo "No release of the ${SERIES} series yet (CMakeLists.txt: ${VERSION}): nothing to compare against."
+        echo "No earlier release of the ${SERIES} series (CMakeLists.txt: ${VERSION}): nothing to compare against."
         exit 0
     fi
 fi

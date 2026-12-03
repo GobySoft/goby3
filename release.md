@@ -1,10 +1,16 @@
 # Goby Release Notes (Major version 3)
 
-## Version 3.8.1
+## Version 3.8.2
 
 ### Bugs
 
 - Fixed pAcommsHandler's `MOVE_LISTEN_DRIVER_TO_PRIMARY` never restarting the old primary driver after an `ACOMMS_DRIVER_RESET` (or driver failure), so the swapped-out modem stopped listening and a second swap could not bring it back ([#536](https://github.com/GobySoft/goby3/pull/536)).
+
+## Version 3.8.1
+
+### Build
+
+- The release packages for 3.8.0 were never uploaded to packages.gobysoft.org: the ABI check on the release tag compared 3.8.0 with itself and timed out. 3.8.1 has the same code as 3.8.0 and is the first 3.8 release published there ([#535](https://github.com/GobySoft/goby3/pull/535)).
 
 ## Version 3.8.0
 
