@@ -257,11 +257,9 @@ void goby::apps::zeromq::FrontSeatInterface::setup_subscriptions()
         });
 
     interprocess().subscribe<goby::middleware::groups::datum_update>(
-        [this](const middleware::protobuf::DatumUpdate& datum_update)
-        {
-            using Degrees = boost::units::quantity<boost::units::degree::plane_angle>;
-            frontseat_->update_utm_datum({datum_update.datum().lat_with_units<Degrees>(),
-                                          datum_update.datum().lon_with_units<Degrees>()});
+        [this](const middleware::protobuf::DatumUpdate& datum_update) {
+            frontseat_->update_utm_datum(
+                {datum_update.datum().lat_with_units(), datum_update.datum().lon_with_units()});
         });
 
     frontseat_->signal_raw_from_frontseat.connect([this](const frontseat::protobuf::Raw& data) {

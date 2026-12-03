@@ -350,9 +350,7 @@ void goby::middleware::frontseat::Iver::send_command_to_frontseat(
 
         // degrees
         double heading =
-            command.desired_course()
-                .heading_with_units<boost::units::quantity<boost::units::degree::plane_angle>>()
-                .value();
+            command.desired_course().heading_with_units() / boost::units::degree::degrees;
         while (heading >= 360) heading -= 360;
         while (heading < 0) heading += 360;
 

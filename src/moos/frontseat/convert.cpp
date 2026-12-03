@@ -49,9 +49,9 @@ void goby::moos::convert_and_publish_node_status(
     moos_comms.Notify("NAV_X", status.local_fix().x_with_units<quantity<si::length>>().value());
     moos_comms.Notify("NAV_Y", status.local_fix().y_with_units<quantity<si::length>>().value());
     moos_comms.Notify("NAV_LAT",
-                      status.global_fix().lat_with_units<quantity<degree::plane_angle>>().value());
+                      status.global_fix().lat_with_units() / boost::units::degree::degrees);
     moos_comms.Notify("NAV_LONG",
-                      status.global_fix().lon_with_units<quantity<degree::plane_angle>>().value());
+                      status.global_fix().lon_with_units() / boost::units::degree::degrees);
 
     if (status.local_fix().has_z())
         moos_comms.Notify("NAV_Z", status.local_fix().z_with_units<quantity<si::length>>().value());

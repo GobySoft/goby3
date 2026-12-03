@@ -30,11 +30,11 @@ if(DCCL_INCLUDE_DIR)
   protobuf_include_dirs("${DCCL_INCLUDE_DIR}")
 endif()
 
-# Goby's messages declare their units with (dccl.field).udunits and use the Boost Units accessors
-# generated from it
+# Goby's messages declare their units with (dccl.field).udunits, and its code expects a field in
+# degrees to keep degrees as its Boost Units type
 set(DCCL_UDUNITS_CHECK_DIR "${CMAKE_BINARY_DIR}/CMakeFiles/dccl_udunits_check")
 file(WRITE "${DCCL_UDUNITS_CHECK_DIR}/udunits_check.proto"
-  "syntax = \"proto2\";\nimport \"dccl/option_extensions.proto\";\nmessage GobyDCCLUdunitsCheck { optional double x = 1 [(dccl.field).udunits = \"m\"]; }\n")
+  "syntax = \"proto2\";\nimport \"dccl/option_extensions.proto\";\nmessage GobyDCCLUdunitsCheck { optional double x = 1 [(dccl.field).udunits = \"degree\"]; }\n")
 execute_process(
   COMMAND ${PROTOBUF_PROTOC_EXECUTABLE} --cpp_out ${DCCL_UDUNITS_CHECK_DIR} --dccl_out ${DCCL_UDUNITS_CHECK_DIR}
           -I${DCCL_UDUNITS_CHECK_DIR} -I${DCCL_INCLUDE_DIR} -I${PROTOBUF_INCLUDE_DIR}
@@ -42,10 +42,10 @@ execute_process(
   RESULT_VARIABLE DCCL_UDUNITS_CHECK_RESULT OUTPUT_QUIET ERROR_VARIABLE DCCL_UDUNITS_CHECK_ERROR)
 set(DCCL_UDUNITS_CHECK_ACCESSORS "")
 if(DCCL_UDUNITS_CHECK_RESULT EQUAL 0)
-  file(STRINGS "${DCCL_UDUNITS_CHECK_DIR}/udunits_check.pb.h" DCCL_UDUNITS_CHECK_ACCESSORS REGEX "x_with_units")
+  file(STRINGS "${DCCL_UDUNITS_CHECK_DIR}/udunits_check.pb.h" DCCL_UDUNITS_CHECK_ACCESSORS REGEX "degree::system> x_unit;")
 endif()
 if(NOT DCCL_UDUNITS_CHECK_ACCESSORS)
-  message(FATAL_ERROR "Goby requires DCCL 5.2 or newer, with its protoc-gen-dccl built with both UDUNITS-2 (libudunits2-dev) and Boost Units (libboost-dev): the DCCL found in ${DCCL_DIR} did not generate Boost Units accessors for a field with (dccl.field).udunits. ${DCCL_UDUNITS_CHECK_ERROR}")
+  message(FATAL_ERROR "Goby requires DCCL 5.2 or newer, with its protoc-gen-dccl built with both UDUNITS-2 (libudunits2-dev) and Boost Units (libboost-dev): the DCCL found in ${DCCL_DIR} did not generate Boost Units accessors in degrees for a field with (dccl.field).udunits = \"degree\". ${DCCL_UDUNITS_CHECK_ERROR}")
 endif()
 
 #proj

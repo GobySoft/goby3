@@ -91,9 +91,8 @@ class SingleThreadApplication
         this->interprocess().template subscribe<goby::middleware::groups::datum_update>(
             [this](const protobuf::DatumUpdate& datum_update)
             {
-                using Degrees = boost::units::quantity<boost::units::degree::plane_angle>;
-                this->configure_geodesy({datum_update.datum().lat_with_units<Degrees>(),
-                                         datum_update.datum().lon_with_units<Degrees>()});
+                this->configure_geodesy(
+                    {datum_update.datum().lat_with_units(), datum_update.datum().lon_with_units()});
             });
 
         this->interprocess().template publish<goby::middleware::groups::configuration>(
