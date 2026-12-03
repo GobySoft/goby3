@@ -552,6 +552,10 @@ jobs:
             install -d -m 0755 /etc/apt/keyrings
             gpg --keyserver keyserver.ubuntu.com --recv-keys ${GOBYSOFT_SIGNING_KEY} && gpg --export ${GOBYSOFT_SIGNING_KEY} >/etc/apt/keyrings/gobysoft.gpg
             echo "deb [signed-by=/etc/apt/keyrings/gobysoft.gpg] http://packages.gobysoft.org/$(. /etc/os-release; echo "$ID")/${COMPONENT}/ $(. /etc/os-release; echo "$VERSION_CODENAME")/" >/etc/apt/sources.list.d/gobysoft_${COMPONENT}.list
+            # as the image-based jobs do, anything but a tagged release also builds against continuous
+            [ -z "${CIRCLE_TAG}" ] &&
+            echo "deb [signed-by=/etc/apt/keyrings/gobysoft.gpg] http://packages.gobysoft.org/$(. /etc/os-release; echo "$ID")/continuous/ $(. /etc/os-release; echo "$VERSION_CODENAME")/" >/etc/apt/sources.list.d/gobysoft_continuous.list ||
+            true
       - run:
           name: Install apt packages
           command: |
@@ -592,6 +596,10 @@ jobs:
             install -d -m 0755 /etc/apt/keyrings
             gpg --keyserver keyserver.ubuntu.com --recv-keys ${GOBYSOFT_SIGNING_KEY} && gpg --export ${GOBYSOFT_SIGNING_KEY} >/etc/apt/keyrings/gobysoft.gpg
             echo "deb [signed-by=/etc/apt/keyrings/gobysoft.gpg] http://packages.gobysoft.org/$(. /etc/os-release; echo "$ID")/${COMPONENT}/ $(. /etc/os-release; echo "$VERSION_CODENAME")/" >/etc/apt/sources.list.d/gobysoft_${COMPONENT}.list
+            # as the image-based jobs do, anything but a tagged release also builds against continuous
+            [ -z "${CIRCLE_TAG}" ] &&
+            echo "deb [signed-by=/etc/apt/keyrings/gobysoft.gpg] http://packages.gobysoft.org/$(. /etc/os-release; echo "$ID")/continuous/ $(. /etc/os-release; echo "$VERSION_CODENAME")/" >/etc/apt/sources.list.d/gobysoft_continuous.list ||
+            true
       - run:
           name: Install apt packages
           # the minimal build's dependencies, plus zeromq for the application the test builds and
@@ -676,6 +684,10 @@ jobs:
             install -d -m 0755 /etc/apt/keyrings
             gpg --keyserver keyserver.ubuntu.com --recv-keys ${GOBYSOFT_SIGNING_KEY} && gpg --export ${GOBYSOFT_SIGNING_KEY} >/etc/apt/keyrings/gobysoft.gpg
             echo "deb [signed-by=/etc/apt/keyrings/gobysoft.gpg] http://packages.gobysoft.org/$(. /etc/os-release; echo "$ID")/${COMPONENT}/ $(. /etc/os-release; echo "$VERSION_CODENAME")/" >/etc/apt/sources.list.d/gobysoft_${COMPONENT}.list
+            # as the image-based jobs do, anything but a tagged release also builds against continuous
+            [ -z "${CIRCLE_TAG}" ] &&
+            echo "deb [signed-by=/etc/apt/keyrings/gobysoft.gpg] http://packages.gobysoft.org/$(. /etc/os-release; echo "$ID")/continuous/ $(. /etc/os-release; echo "$VERSION_CODENAME")/" >/etc/apt/sources.list.d/gobysoft_continuous.list ||
+            true
       - run:
           name: Install Eclipse Zenoh package repository
           # flat repository: one set of packages for every release, so no codename component
