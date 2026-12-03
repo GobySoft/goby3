@@ -1,5 +1,11 @@
 # Goby Release Notes (Major version 3)
 
+## Version 3.8.1
+
+### Build
+
+- The release packages for 3.8.0 were never uploaded to packages.gobysoft.org: the ABI check on the release tag compared 3.8.0 with itself and timed out. 3.8.1 has the same code as 3.8.0 and is the first 3.8 release published there ([#535](https://github.com/GobySoft/goby3/pull/535)).
+
 ## Version 3.8.0
 
 ### Middleware
