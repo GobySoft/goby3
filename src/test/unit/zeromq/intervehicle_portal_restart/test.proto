@@ -1,0 +1,13 @@
+syntax = "proto2";
+import "dccl/option_extensions.proto";
+
+package goby.test.zeromq.intervehicle_portal_restart.protobuf;
+
+message Sample
+{
+    option (dccl.msg).id = 127;
+    option (dccl.msg).max_bytes = 32;
+    option (dccl.msg).codec_version = 4;
+
+    optional int32 a = 1 [(dccl.field) = {min: 0 max: 100000}];
+}
