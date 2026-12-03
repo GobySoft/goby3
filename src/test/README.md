@@ -14,4 +14,6 @@ The tests are built with `-Denable_testing=ON` and split by what they exercise:
 
 Some unit tests still `fork()` to stand up several processes (e.g. `unit/zeromq/zeromq_and_intervehicle`); new tests of that kind belong in `component/`.
 
+`benchmark/` holds performance tools, such as [`log_convert/`](benchmark/log_convert/README.md) for `goby log convert`. Each has a quick smoke test: `ctest -L benchmark`.
+
 Test names are `goby_test_*` in both, and generated files follow the source tree (`goby/test/unit/...`, `goby/test/component/...`).
