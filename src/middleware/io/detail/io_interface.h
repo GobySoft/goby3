@@ -136,9 +136,12 @@ class IOThread
         incoming_mail_notify_thread_.reset(new std::thread(
             [this]()
             {
+                // publishers notify under poll_mutex: holding it outside wait() misses none
+                std::unique_lock<std::mutex> lock(*this->interthread().poll_mutex());
+                // for mail published before the first wait()
+                boost::asio::post(io_, []() {});
                 while (this->alive())
                 {
-                    std::unique_lock<std::mutex> lock(incoming_mail_notify_mutex_);
                     this->interthread().cv()->wait(lock);
                     // post empty handler to cause loop() to return and allow incoming mail to be handled
                     boost::asio::post(io_, []() {});
@@ -152,7 +155,7 @@ class IOThread
     {
         // join incoming mail thread
         {
-            std::lock_guard<std::mutex> l(incoming_mail_notify_mutex_);
+            std::lock_guard<std::mutex> l(*this->interthread().poll_mutex());
             this->interthread().cv()->notify_all();
         }
         incoming_mail_notify_thread_->join();
@@ -260,7 +263,6 @@ class IOThread
     goby::time::SteadyClock::duration backoff_interval_{min_backoff_interval_};
     goby::time::SteadyClock::time_point next_open_attempt_{goby::time::SteadyClock::now()};
 
-    std::mutex incoming_mail_notify_mutex_;
     std::unique_ptr<std::thread> incoming_mail_notify_thread_;
 
     std::string glog_group_;

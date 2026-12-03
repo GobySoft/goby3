@@ -24,7 +24,6 @@
 #ifndef GOBY_MIDDLEWARE_IO_LINE_BASED_COMMON_H
 #define GOBY_MIDDLEWARE_IO_LINE_BASED_COMMON_H
 
-#include <atomic>   // for atomic
 #include <locale>   // for ctype, use_facet, locale
 #include <map>      // for map
 #include <regex>    // for _NFA, match_results, regex, regex_search
@@ -71,14 +70,14 @@ class match_regex
         // A data race happens in the libstdc++ (as of GCC 7.2) implementation of the
         // ctype<ctype>::narrow() function (bug #77704).
         // We work around this by pre-initializing the global locale
-        // facet internal cache.
-        static std::atomic<bool> ctype_narrow_initialized{false};
-        if (!ctype_narrow_initialized)
+        // facet internal cache, in one thread only: other threads wait on the static.
+        static const bool ctype_narrow_initialized = []()
         {
             const std::ctype<char>& ct(std::use_facet<std::ctype<char>>(std::locale()));
             for (size_t i(0); i != 256; ++i) ct.narrow(static_cast<char>(i), '\0');
-            ctype_narrow_initialized = true;
-        }
+            return true;
+        }();
+        (void)ctype_narrow_initialized;
         return eol;
     }
 
