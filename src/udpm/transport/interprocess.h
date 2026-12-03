@@ -142,9 +142,14 @@ class InterProcessPortalImplementation
 
     ~InterProcessPortalImplementation()
     {
-        // Close socket first to cancel any pending async operations,
-        // then release the work guard so io_.ctx.run() can return, then join.
-        io_.socket.close();
+        // close on io_thread_: the receive handler re-arms on the socket there, and asio
+        // sockets are not safe to use from two threads at once
+        boost::asio::post(io_.ctx,
+                          [this]()
+                          {
+                              boost::system::error_code ec;
+                              io_.socket.close(ec);
+                          });
         io_.work.reset();
         if (io_thread_.joinable())
             io_thread_.join();
