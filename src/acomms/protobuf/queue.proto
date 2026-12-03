@@ -101,12 +101,10 @@ message QueuedMessageMeta
     optional bool ack_requested = 2;
     optional int32 src = 3;
     optional int32 dest = 4;
-    optional uint64 time = 5
-        [(dccl.field) = {units {prefix: "micro" base_dimensions: "T"}}];
+    optional uint64 time = 5 [(dccl.field).udunits = "microsecond"];
 
     // last time we tried to send this
-    optional uint64 last_sent_time = 10
-        [(dccl.field) = {units {prefix: "micro" base_dimensions: "T"}}];
+    optional uint64 last_sent_time = 10 [(dccl.field).udunits = "microsecond"];
 
     optional bytes encoded_message = 20;
 }

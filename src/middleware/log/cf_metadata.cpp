@@ -59,16 +59,6 @@ bool is_numeric(const google::protobuf::FieldDescriptor* field)
     }
 }
 
-std::string dccl_udunits(const dccl::DCCLFieldOptions& dccl_options)
-{
-    // found by name, as DCCL older than 5.2 doesn't have this option
-    const auto* udunits_field = dccl_options.GetDescriptor()->FindFieldByName("udunits");
-    if (!udunits_field || udunits_field->is_repeated() ||
-        udunits_field->cpp_type() != google::protobuf::FieldDescriptor::CPPTYPE_STRING)
-        return std::string();
-    return dccl_options.GetReflection()->GetString(dccl_options, udunits_field);
-}
-
 void set_attribute(goby::middleware::log::cf::Attributes& attributes, const std::string& name,
                    const std::string& value)
 {
@@ -140,7 +130,7 @@ goby::CFVariable goby::middleware::log::cf::Resolver::merged_options(const Path&
 {
     const auto* field = path.back();
     goby::CFVariable options = field->options().GetExtension(goby::field).cf();
-    *udunits = dccl_udunits(field->options().GetExtension(dccl::field));
+    *udunits = field->options().GetExtension(dccl::field).udunits();
 
     // an override names the field from any of the messages it is within: the innermost
     // (least specific) is applied first

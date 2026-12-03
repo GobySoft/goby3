@@ -34,6 +34,7 @@
 #include <map>
 #include <sstream>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include <google/protobuf/text_format.h>
@@ -41,6 +42,7 @@
 
 #include "goby/middleware/log/netcdf/writer.h"
 #include "goby/middleware/marshalling/interface.h"
+#include "goby/middleware/protobuf/frontseat_data.pb.h"
 #include "goby/time/types.h"
 #include "goby/util/debug_logger.h"
 
@@ -742,6 +744,110 @@ void test_written_in_parts()
     std::remove(parts_path.c_str());
 }
 
+// Goby's own messages declare their units and standard names, so they need no configuration
+void test_goby_messages()
+{
+    namespace fpb = goby::middleware::frontseat::protobuf;
+    const std::string path = "/tmp/goby_test_netcdf_goby_messages.nc";
+    {
+        Writer writer(path);
+        for (int i = 0; i < 3; ++i)
+        {
+            fpb::NodeStatus status;
+            status.set_time(1699999900 + i);
+            status.set_name("auv1");
+            auto& fix = *status.mutable_global_fix();
+            fix.set_lat(41.5 + 0.001 * i);
+            fix.set_lon(-70.5);
+            fix.set_depth(10 + i);
+            fix.set_altitude(50 - i);
+            auto& pose = *status.mutable_pose();
+            pose.set_roll(1);
+            pose.set_pitch(-2);
+            pose.set_heading(270);
+            pose.set_course_over_ground(268);
+            pose.set_roll_rate(0.1);
+            pose.set_pitch_rate(0.2);
+            pose.set_heading_rate(0.3);
+            status.mutable_speed()->set_over_ground(1.5);
+            status.mutable_speed()->set_over_water(1.4);
+            writer.add_entry(
+                entry("goby::middleware::frontseat::node_status", t0 + i * 1000000, status));
+
+            fpb::CTDSample ctd;
+            ctd.set_time(1699999900 + i);
+            ctd.set_conductivity(3.5);
+            ctd.set_temperature(12.5);
+            ctd.set_pressure(101325 + 1e5);
+            ctd.set_salinity(35);
+            ctd.set_sound_speed(1500);
+            ctd.set_density(1026);
+            *ctd.mutable_global_fix() = fix;
+            writer.add_entry(entry("ctd", t0 + i * 1000000, ctd));
+        }
+        writer.write();
+        CHECK(writer.cf().fields_without_units().empty());
+    }
+
+    File file(path);
+    const int status = group(group(file.id, "goby_middleware_frontseat_node_status"),
+                             "goby_middleware_frontseat_protobuf_NodeStatus");
+
+    // name, units and standard_name of each variable
+    using Expected = std::vector<std::tuple<std::string, std::string, std::string>>;
+    auto check = [](int g, const Expected& expected)
+    {
+        for (const auto& e : expected)
+        {
+            CHECK_EQ(attribute(g, std::get<0>(e), "units"), std::get<1>(e));
+            CHECK_EQ(attribute(g, std::get<0>(e), "standard_name"), std::get<2>(e));
+        }
+    };
+    check(status, {{"time", "s" + epoch, "time"},
+                   {"global_fix_lat", "degrees_north", "latitude"},
+                   {"global_fix_lon", "degrees_east", "longitude"},
+                   {"global_fix_depth", "m", "depth"},
+                   {"global_fix_altitude", "m", "height_above_sea_floor"},
+                   {"pose_roll", "degree", "platform_roll_starboard_down"},
+                   {"pose_pitch", "degree", "platform_pitch_fore_up"},
+                   {"pose_heading", "degree", "platform_orientation"},
+                   {"pose_course_over_ground", "degree", "platform_course"},
+                   {"pose_roll_rate", "degree/s", "platform_roll_rate_starboard_down"},
+                   {"pose_pitch_rate", "degree/s", "platform_pitch_rate_fore_up"},
+                   {"pose_heading_rate", "degree/s", "platform_yaw_rate_fore_starboard"},
+                   {"speed_over_ground", "m/s", "platform_speed_wrt_ground"},
+                   {"speed_over_water", "m/s", "platform_speed_wrt_sea_water"}});
+
+    // values are written in the units declared
+    CHECK_EQ(values(status, "global_fix_lat"), (std::vector<double>{41.5, 41.501, 41.502}));
+    CHECK_EQ(values(status, "pose_heading"), (std::vector<double>{270, 270, 270}));
+
+    // the position makes the group a trajectory along the time logged, with the vehicle's own
+    // time as data
+    CHECK_EQ(attribute(status, "", "featureType"), "trajectory");
+    CHECK_EQ(dimensions(status, "time"), (std::vector<std::string>{"log_time"}));
+    CHECK_EQ(attribute(status, "global_fix_lat", "axis"), "Y");
+    CHECK_EQ(attribute(status, "global_fix_lon", "axis"), "X");
+    CHECK_EQ(attribute(status, "global_fix_depth", "axis"), "Z");
+    CHECK_EQ(attribute(status, "global_fix_depth", "positive"), "down");
+    CHECK_EQ(attribute(status, "pose_heading", "coordinates"),
+             "log_time global_fix_lat global_fix_lon global_fix_depth");
+
+    const int ctd = group(group(file.id, "ctd"), "goby_middleware_frontseat_protobuf_CTDSample");
+    check(ctd, {{"time", "s" + epoch, "time"},
+                {"conductivity", "S/m", "sea_water_electrical_conductivity"},
+                {"temperature", "degC", "sea_water_temperature"},
+                {"pressure", "Pa", "sea_water_pressure"},
+                {"salinity", "1", "sea_water_practical_salinity"},
+                {"sound_speed", "m/s", "speed_of_sound_in_sea_water"},
+                {"density", "kg/m3", "sea_water_density"},
+                {"global_fix_lat", "degrees_north", "latitude"}});
+    CHECK_EQ(values(ctd, "temperature"), (std::vector<double>{12.5, 12.5, 12.5}));
+    CHECK_EQ(attribute(ctd, "", "featureType"), "trajectory");
+
+    std::remove(path.c_str());
+}
+
 int main(int /*argc*/, char* argv[])
 {
     goby::glog.add_stream(goby::util::logger::WARN, &std::cerr);
@@ -751,6 +857,7 @@ int main(int /*argc*/, char* argv[])
     test_log_time();
     test_time_field();
     test_written_in_parts();
+    test_goby_messages();
 
     std::cout << "all tests passed" << std::endl;
     return 0;

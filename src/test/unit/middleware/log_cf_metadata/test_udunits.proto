@@ -4,7 +4,6 @@ import "goby/protobuf/option_extensions.proto";
 
 package goby.test.middleware.log_cf.protobuf;
 
-// built only when DCCL supports (dccl.field).udunits
 message WithUnits
 {
     option (goby.msg).cf.time_field = "time";

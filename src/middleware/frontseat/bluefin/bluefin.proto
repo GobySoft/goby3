@@ -68,8 +68,7 @@ message BluefinExtraData
     message PayloadStatus
     {
         required int32 id = 1;
-        required uint64 expire_time = 2
-            [(dccl.field).units = {prefix: "micro" base_dimensions: "T"}];
+        required uint64 expire_time = 2 [(dccl.field).udunits = "microsecond"];
         required string msg = 3;
         required bool all_ok = 4;
     }
@@ -79,40 +78,28 @@ message BluefinExtraData
     message RawDVL
     {
         option (dccl.msg).unit_system = "si";
-        optional double dvl_time = 1
-            [(dccl.field).units.derived_dimensions = "time"];
-        optional double u = 2 [(dccl.field).units.derived_dimensions =
-                                   "velocity"];  // positive forward
-        optional double v = 3 [(dccl.field).units.derived_dimensions =
-                                   "velocity"];  // positive starboard
-        optional double w = 4 [(dccl.field).units.derived_dimensions =
-                                   "velocity"];  // positive down
+        optional double dvl_time = 1 [(dccl.field).udunits = "s"];
+        optional double u = 2
+            [(dccl.field).udunits = "m/s"];  // positive forward
+        optional double v = 3
+            [(dccl.field).udunits = "m/s"];  // positive starboard
+        optional double w = 4 [(dccl.field).udunits = "m/s"];  // positive down
 
-        optional double beam1_range = 5
-            [(dccl.field).units.derived_dimensions = "length"];
-        optional double beam2_range = 6
-            [(dccl.field).units.derived_dimensions = "length"];
-        optional double beam3_range = 7
-            [(dccl.field).units.derived_dimensions = "length"];
-        optional double beam4_range = 8
-            [(dccl.field).units.derived_dimensions = "length"];
+        optional double beam1_range = 5 [(dccl.field).udunits = "m"];
+        optional double beam2_range = 6 [(dccl.field).udunits = "m"];
+        optional double beam3_range = 7 [(dccl.field).udunits = "m"];
+        optional double beam4_range = 8 [(dccl.field).udunits = "m"];
 
-        optional double temperature = 9 [(dccl.field).units = {
-            system: "celsius"
-            derived_dimensions: "temperature"
-        }];
+        optional double temperature = 9 [(dccl.field).udunits = "degC"];
     }
 
     optional RawDVL dvl = 40;
 
     message RawThrusterRotation
     {
-        required double rotation = 1 [(dccl.field).units = {
-            system: "goby::util::units::rpm::system"
-            derived_dimensions: "angular_velocity"
-        }];
+        required double rotation = 1 [(dccl.field).udunits = "rpm"];
         optional double speed_from_lookup_table = 2
-            [(dccl.field).units.derived_dimensions = "velocity"];
+            [(dccl.field).udunits = "m/s"];
     }
 
     optional RawThrusterRotation thruster = 50;

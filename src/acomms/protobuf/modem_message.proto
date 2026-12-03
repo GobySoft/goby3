@@ -27,10 +27,7 @@ message ModemTransmission
         default = -1
     ];  //  0 (BROADCAST), 1-30, -1 (QUERY_DESTINATION_ID)
     optional uint64 time = 3 [
-        (dccl.field) = {
-            omit: true,
-            units { prefix: "micro" base_dimensions: "T" }
-        },
+        (dccl.field) = { omit: true, udunits: "microsecond" },
         (goby.field).description =
             "timestamp (microseconds since UNIX (1970-01-01 00:00:00 UTC) of "
             "this transmission",
@@ -100,12 +97,7 @@ message ModemTransmission
 
     // for AMAC
     optional double slot_seconds = 30 [
-        (dccl.field) = {
-            min: 0
-            max: 3600
-            precision: 1
-            units { base_dimensions: "T" }
-        },
+        (dccl.field) = { min: 0 max: 3600 precision: 1 udunits: "s" },
         default = 10
     ];  // length of slot (in seconds) if this transmission is part of a
     // TDMA cycle
@@ -151,8 +143,7 @@ message ModemReport
         LINK_AVAILABLE = 2;
     }
 
-    optional uint64 time = 2
-        [(dccl.field) = { units { prefix: "micro" base_dimensions: "T" } }];
+    optional uint64 time = 2 [(dccl.field).udunits = "microsecond"];
 
     // default is LINK_AVAILABLE so drivers that do not implement this report
     // will not be considered to always be unavailable

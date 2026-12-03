@@ -55,8 +55,7 @@ message VehicleHealth
 {
     option (dccl.msg).unit_system = "si";
 
-    required uint64 time = 1
-        [(dccl.field).units = { prefix: "micro" base_dimensions: "T" }];
+    required uint64 time = 1 [(dccl.field).udunits = "microsecond"];
     required string platform = 2;
 
     required HealthState state = 10;

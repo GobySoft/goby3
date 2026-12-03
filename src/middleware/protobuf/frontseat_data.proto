@@ -1,5 +1,6 @@
 syntax = "proto2";
 import "dccl/option_extensions.proto";
+import "goby/protobuf/option_extensions.proto";
 import "goby/middleware/protobuf/geographic.proto";
 
 package goby.middleware.frontseat.protobuf;
@@ -10,7 +11,8 @@ message NodeStatus
         unit_system: "si"
     };
 
-    required double time = 1 [(dccl.field).units.derived_dimensions = "time"];
+    required double time = 1
+        [(dccl.field).udunits = "s", (goby.field).cf.standard_name = "time"];
     optional string name = 2;
     optional VehicleType type = 3;
 
@@ -33,34 +35,19 @@ message DesiredCourse
 {
     option (dccl.msg).unit_system = "si";
 
-    required double time = 1 [(dccl.field).units.derived_dimensions = "time"];
-    optional double heading = 2 [
-        default = 0,
-        (dccl.field).units.derived_dimensions = "plane_angle",
-        (dccl.field).units.system = "angle::degree"
-    ];
-    optional double speed = 3
-        [default = 0, (dccl.field).units.derived_dimensions = "length/time"];
-    optional double depth = 4
-        [default = 0, (dccl.field).units.derived_dimensions = "length"];
-    optional double pitch = 5 [
-        default = 0,
-        (dccl.field).units.derived_dimensions = "plane_angle",
-        (dccl.field).units.system = "angle::degree"
-    ];
+    required double time = 1
+        [(dccl.field).udunits = "s", (goby.field).cf.standard_name = "time"];
+    optional double heading = 2 [default = 0, (dccl.field).udunits = "degree"];
+    optional double speed = 3 [default = 0, (dccl.field).udunits = "m/s"];
+    optional double depth = 4 [default = 0, (dccl.field).udunits = "m"];
+    optional double pitch = 5 [default = 0, (dccl.field).udunits = "degree"];
 
-    optional double roll = 6 [
-        default = 0,
-        (dccl.field).units.derived_dimensions = "plane_angle",
-        (dccl.field).units.system = "angle::degree"
-    ];
+    optional double roll = 6 [default = 0, (dccl.field).udunits = "degree"];
 
-    optional double z_rate = 7
-        [default = 0, (dccl.field).units.derived_dimensions = "length/time"];
+    optional double z_rate = 7 [default = 0, (dccl.field).udunits = "m/s"];
     // deliberately non-zero: if read without has_altitude(), 10 m off the bottom is safer
     // than 0 (or NaN)
-    optional double altitude = 8
-        [default = 10, (dccl.field).units.derived_dimensions = "length"];
+    optional double altitude = 8 [default = 10, (dccl.field).udunits = "m"];
 
     extensions 1000 to max;
 }
@@ -120,10 +107,9 @@ message CartesianCoordinate
 {
     option (dccl.msg).unit_system = "si";
 
-    required double x = 1 [(dccl.field).units.derived_dimensions = "length"];
-    required double y = 2 [(dccl.field).units.derived_dimensions = "length"];
-    optional double z = 3
-        [(dccl.field).units.derived_dimensions = "length", default = 0];
+    required double x = 1 [(dccl.field).udunits = "m"];
+    required double y = 2 [(dccl.field).udunits = "m"];
+    optional double z = 3 [(dccl.field).udunits = "m", default = 0];
 
     extensions 1000 to max;
 }
@@ -132,44 +118,36 @@ message EulerAngles
 {
     option (dccl.msg).unit_system = "si";
 
-    optional double roll = 1 [(dccl.field) = {
-        units { derived_dimensions: "plane_angle" system: "angle::degree" }
-    }];
-    optional double pitch = 2 [(dccl.field) = {
-        units { derived_dimensions: "plane_angle" system: "angle::degree" }
-    }];
-    optional double heading = 3 [(dccl.field) = {
-        units { derived_dimensions: "plane_angle" system: "angle::degree" }
-    }];
-    optional double course_over_ground = 4 [(dccl.field) = {
-        units { derived_dimensions: "plane_angle" system: "angle::degree" }
-    }];
+    optional double roll = 1 [
+        (dccl.field).udunits = "degree",
+        (goby.field).cf.standard_name = "platform_roll_starboard_down"
+    ];
+    optional double pitch = 2 [
+        (dccl.field).udunits = "degree",
+        (goby.field).cf.standard_name = "platform_pitch_fore_up"
+    ];
+    optional double heading = 3 [
+        (dccl.field).udunits = "degree",
+        (goby.field).cf.standard_name = "platform_orientation"
+    ];
+    optional double course_over_ground = 4 [
+        (dccl.field).udunits = "degree",
+        (goby.field).cf.standard_name = "platform_course"
+    ];
 
-    optional double roll_rate = 10 [(dccl.field) = {
-        units {
-            custom {
-                unit: "dccl::units::degrees_per_second_unit"
-                header: "dccl/units/degrees.h"
-            }
-        }
-    }];
+    optional double roll_rate = 10 [
+        (dccl.field).udunits = "degree/s",
+        (goby.field).cf.standard_name = "platform_roll_rate_starboard_down"
+    ];
 
-    optional double pitch_rate = 11 [(dccl.field) = {
-        units {
-            custom {
-                unit: "dccl::units::degrees_per_second_unit"
-                header: "dccl/units/degrees.h"
-            }
-        }
-    }];
-    optional double heading_rate = 12 [(dccl.field) = {
-        units {
-            custom {
-                unit: "dccl::units::degrees_per_second_unit"
-                header: "dccl/units/degrees.h"
-            }
-        }
-    }];
+    optional double pitch_rate = 11 [
+        (dccl.field).udunits = "degree/s",
+        (goby.field).cf.standard_name = "platform_pitch_rate_fore_up"
+    ];
+    optional double heading_rate = 12 [
+        (dccl.field).udunits = "degree/s",
+        (goby.field).cf.standard_name = "platform_yaw_rate_fore_starboard"
+    ];
 
     extensions 1000 to max;
 }
@@ -178,10 +156,14 @@ message Speed
 {
     option (dccl.msg).unit_system = "si";
 
-    required double over_ground = 1
-        [(dccl.field).units.derived_dimensions = "length/time"];
-    optional double over_water = 2
-        [(dccl.field).units.derived_dimensions = "length/time"];
+    required double over_ground = 1 [
+        (dccl.field).udunits = "m/s",
+        (goby.field).cf.standard_name = "platform_speed_wrt_ground"
+    ];
+    optional double over_water = 2 [
+        (dccl.field).udunits = "m/s",
+        (goby.field).cf.standard_name = "platform_speed_wrt_sea_water"
+    ];
 
     extensions 1000 to max;
 }
@@ -190,28 +172,39 @@ message CTDSample
 {
     option (dccl.msg).unit_system = "si";
 
-    required double time = 2 [(dccl.field).units.base_dimensions = "T"];
+    required double time = 2
+        [(dccl.field).udunits = "s", (goby.field).cf.standard_name = "time"];
 
     // required "primary" measurements
-    optional double conductivity = 10
-        [(dccl.field).units = { derived_dimensions: "conductivity" }];
-    required double temperature = 11 [(dccl.field).units = {
-        system: "celsius"
-        derived_dimensions: "temperature"
-    }];
+    optional double conductivity = 10 [
+        (dccl.field).udunits = "S/m",
+        (goby.field).cf.standard_name = "sea_water_electrical_conductivity"
+    ];
+    required double temperature = 11 [
+        (dccl.field).udunits = "degC",
+        (goby.field).cf.standard_name = "sea_water_temperature"
+    ];
 
-    required double pressure = 12
-        [(dccl.field).units = { base_dimensions: "M L^-1 T^-2" }];
+    required double pressure = 12 [
+        (dccl.field).udunits = "Pa",
+        (goby.field).cf.standard_name = "sea_water_pressure"
+    ];
 
     // required "secondary" or calculated quantities (can be
     // calculated from "primary" measurements alone using empirical
     // formulas).
-    required double salinity = 20
-        [(dccl.field).units = { base_dimensions: "-" }];
-    required double sound_speed = 21
-        [(dccl.field).units = { base_dimensions: "L T^-1" }];
-    required double density = 22
-        [(dccl.field).units = { base_dimensions: "M L^-3" }];
+    required double salinity = 20 [
+        (dccl.field).udunits = "1",
+        (goby.field).cf.standard_name = "sea_water_practical_salinity"
+    ];
+    required double sound_speed = 21 [
+        (dccl.field).udunits = "m/s",
+        (goby.field).cf.standard_name = "speed_of_sound_in_sea_water"
+    ];
+    required double density = 22 [
+        (dccl.field).udunits = "kg/m3",
+        (goby.field).cf.standard_name = "sea_water_density"
+    ];
 
     required .goby.middleware.protobuf.LatLonPoint global_fix = 23;
 

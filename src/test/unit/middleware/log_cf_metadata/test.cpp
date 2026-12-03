@@ -39,9 +39,7 @@
 #include "goby/util/debug_logger.h"
 
 #include "goby/test/unit/middleware/log_cf_metadata/test.pb.h"
-#ifdef DCCL_HAS_UDUNITS
 #include "goby/test/unit/middleware/log_cf_metadata/test_udunits.pb.h"
-#endif
 
 #define CHECK(x)                                                                            \
     do {                                                                                    \
@@ -261,7 +259,6 @@ void test_time_units()
     CHECK(cf::time_unit_seconds("m") == 0);
 }
 
-#ifdef DCCL_HAS_UDUNITS
 void test_udunits()
 {
     const auto* with_units = tpb::WithUnits::descriptor();
@@ -297,7 +294,6 @@ void test_udunits()
         R"(cf_variable { type: "goby.test.middleware.log_cf.protobuf.WithUnits" field: "temperature" udunits: "K" })");
     CHECK(overridden.variable(with_units, path(with_units, "temperature")).units == "K");
 }
-#endif
 
 int main(int /*argc*/, char* argv[])
 {
@@ -309,9 +305,7 @@ int main(int /*argc*/, char* argv[])
     test_overrides();
     test_time_field_rejected();
     test_time_units();
-#ifdef DCCL_HAS_UDUNITS
     test_udunits();
-#endif
 
     std::cout << "all tests passed" << std::endl;
     return 0;

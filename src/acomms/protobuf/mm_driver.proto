@@ -159,7 +159,7 @@ message RangingReply
         (dccl.field).max = 30,
         (dccl.field).precision = 3,
         (dccl.field).max_repeat = 4,
-        (dccl.field).units = {base_dimensions: "T"}
+        (dccl.field).udunits = "s"
     ];
     enum OWTTAmbiguity
     {
@@ -218,10 +218,8 @@ message ReceiveStatistics
 
     // including in "version 0", or the original CACST
     required ReceiveMode mode = 1;
-    required uint64 time = 2 [(dccl.field) = {
-        codec: "_time",
-        units: {prefix: "micro" base_dimensions: "T"}
-    }];
+    required uint64 time = 2
+        [(dccl.field) = { codec: "_time", udunits: "microsecond" }];
     required ClockMode clock_mode = 3;
     optional int32 mfd_peak = 4 [(dccl.field).omit = true];
     required int32 mfd_power = 5

@@ -14,7 +14,7 @@ message BluefinConfig
     optional uint32 huxley_tcp_port = 2 [default = 29500];
     optional uint32 reconnect_interval = 3 [
         default = 10,
-        (dccl.field).units.base_dimensions = "T",
+        (dccl.field).udunits = "s",
         (goby.field).description =
             "How many seconds to wait between reconnects if the Huxley server "
             "disconnects."
@@ -26,7 +26,7 @@ message BluefinConfig
     ];
     optional uint32 nmea_resend_interval = 5 [
         default = 5,
-        (dccl.field).units.base_dimensions = "T",
+        (dccl.field).udunits = "s",
         (goby.field).description =
             "How many seconds to wait between resend attempts"
     ];
@@ -38,14 +38,14 @@ message BluefinConfig
     ];
     optional uint32 allow_missing_nav_interval = 7 [
         default = 5,
-        (dccl.field).units.base_dimensions = "T",
+        (dccl.field).udunits = "s",
         (goby.field).description =
             "How many seconds to allow without $BFNVG before declaring "
             "frontseat not providing us data."
     ];
     optional uint32 heartbeat_interval = 8 [
         default = 1,
-        (dccl.field).units.base_dimensions = "T",
+        (dccl.field).udunits = "s",
         (goby.field).description =
             "How many seconds between heartbeats (BPSTS)."
     ];
@@ -96,8 +96,7 @@ message BluefinConfig
     ];
     message RPMSpeedEntry
     {
-        required double speed = 1
-            [(dccl.field).units = {derived_dimensions: "velocity"}];
+        required double speed = 1 [(dccl.field).udunits = "m/s"];
         required int32 rpm = 2;
     }
     repeated RPMSpeedEntry rpm_table = 21;
