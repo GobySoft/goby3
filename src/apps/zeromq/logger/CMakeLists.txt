@@ -1,4 +1,4 @@
-add_executable(goby_logger logger.cpp)
+add_executable(goby_logger logger.cpp log_writer.cpp)
 target_link_libraries(goby_logger goby goby_zeromq)
 generate_middleware_interfaces(goby_logger)
 

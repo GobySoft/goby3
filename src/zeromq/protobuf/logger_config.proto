@@ -27,6 +27,41 @@ message LoggerConfig
     repeated string load_shared_library = 10;
 
     optional bool log_at_startup = 12 [default = true];
+
+    message Log
+    {
+        required string name = 1
+            [(goby.field).description =
+                 "Name used in file names and in LoggerRequest.log"];
+        optional string log_dir = 2
+            [(goby.field).description = "Defaults to the primary log_dir"];
+        optional string type_regex = 3 [default = ".*"];
+        optional string group_regex = 4 [default = ".*"];
+        optional bool log_at_startup = 5 [default = true];
+        reserved 6, 7;
+        reserved "rule", "default_action";
+        optional double flush_interval = 8 [
+            (goby.field).description =
+                "Flush the file to disk at least this often (seconds); if unset, only when the "
+                "write buffer fills or the file is closed"
+        ];
+    }
+
+    reserved 20, 22;
+    reserved "condition", "rule";
+    repeated Log secondary_log = 21 [
+        (goby.field).description =
+            "Further logs, each written to {platform}_{time}_{name}.goby with its own regexes"
+    ];
+    optional double flush_interval = 23
+        [(goby.field).description =
+             "As secondary_log.flush_interval, for the primary log"];
+    optional double status_interval = 24 [
+        default = 10,
+        (goby.field).description =
+            "Publish LoggerStatus on goby::logger::status this often (seconds), as well as on "
+            "every change; 0 publishes on change only"
+    ];
 }
 
 message PlaybackConfig
