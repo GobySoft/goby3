@@ -313,7 +313,7 @@ goby::apps::middleware::LogSummaryTool::LogSummaryTool()
         file_bytes += std::filesystem::file_size(path);
 
         goby::middleware::log::LogContext ctx;
-        while (true)
+        while (in.peek() != std::char_traits<char>::eof())
         {
             try
             {
