@@ -19,10 +19,8 @@ message TransporterConfig
     optional bool broadcast = 20 [default = false];
 
     // metadata can be large, so limit how often it is resent until the portal has the type
-    optional double metadata_interval = 30 [
-        default = 5,
-        (dccl.field) = {omit: true units {base_dimensions: "T" system: "si"}}
-    ];
+    optional double metadata_interval = 30
+        [default = 5, (dccl.field) = { omit: true udunits: "s" }];
 
     // discard any queued messages of this type and group (to every destination) before
     // queuing this one; discarded messages are reported as EXPIRED_SUPERSEDED

@@ -82,8 +82,9 @@ goby::middleware::frontseat::InterfaceBase::InterfaceBase(protobuf::Config cfg)
 
     try
     {
+        using Degrees = boost::units::quantity<boost::units::degree::plane_angle>;
         geodesy_.reset(new goby::util::UTMGeodesy(
-            {cfg_.origin().lat_with_units(), cfg_.origin().lon_with_units()}));
+            {cfg_.origin().lat_with_units<Degrees>(), cfg_.origin().lon_with_units<Degrees>()}));
     }
     catch (const goby::Exception& e)
     {
@@ -317,8 +318,9 @@ void goby::middleware::frontseat::InterfaceBase::compute_missing(gpb::NodeStatus
         if (status->global_fix().has_depth())
             status->mutable_local_fix()->set_z_with_units(-status->global_fix().depth_with_units());
 
-        auto xy = geodesy_->convert(
-            {status->global_fix().lat_with_units(), status->global_fix().lon_with_units()});
+        using Degrees = boost::units::quantity<boost::units::degree::plane_angle>;
+        auto xy = geodesy_->convert({status->global_fix().lat_with_units<Degrees>(),
+                                     status->global_fix().lon_with_units<Degrees>()});
         status->mutable_local_fix()->set_x_with_units(xy.x);
         status->mutable_local_fix()->set_y_with_units(xy.y);
     }

@@ -3,8 +3,7 @@ import "goby/protobuf/option_extensions.proto";
 
 package goby.test.middleware.netcdf.protobuf;
 
-// Units are given in the test's configuration (cf_variable), so that this
-// builds against any DCCL
+// Units are given in the test's configuration (cf_variable)
 
 enum Quality
 {

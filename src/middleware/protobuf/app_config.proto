@@ -25,7 +25,7 @@ message AppConfig
         (goby.field) = {
             description: "Frequency to call loop() at. If not set, uses compile-time loop frequency. Zero or negative means loop() is never called."
         },
-        (dccl.field).units = { base_dimensions: "T^-1" }
+        (dccl.field).udunits = "Hz"
     ];
 
     optional goby.util.protobuf.GLogConfig glog_config = 10
@@ -59,7 +59,7 @@ message AppConfig
                     "time is multiplied by the warp factor to calculate the "
                     "modified simulation time",
                 (goby.field).cfg = { action: ADVANCED },
-                (dccl.field).units = { prefix: "micro" base_dimensions: "T" }
+                (dccl.field).udunits = "microsecond"
             ];
         }
         optional Time time = 1;
@@ -69,14 +69,8 @@ message AppConfig
 
     message Geodesy
     {
-        required double lat_origin = 1 [(dccl.field).units = {
-            system: "angle::degree"
-            derived_dimensions: "plane_angle"
-        }];
-        required double lon_origin = 2 [(dccl.field).units = {
-            system: "angle::degree"
-            derived_dimensions: "plane_angle"
-        }];
+        required double lat_origin = 1 [(dccl.field).udunits = "degrees_north"];
+        required double lon_origin = 2 [(dccl.field).udunits = "degrees_east"];
     }
     optional Geodesy geodesy = 30 [
         (goby.field).description = "Geodesy related settings",

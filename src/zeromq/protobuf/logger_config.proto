@@ -94,10 +94,10 @@ message PlaybackConfig
     optional double rate = 11 [default = 1];
 
     optional double playback_start_delay = 12
-        [default = 1, (dccl.field).units.base_dimensions = "T"];
+        [default = 1, (dccl.field).udunits = "s"];
 
     optional double start_from_offset = 13
-        [default = 0, (dccl.field).units.base_dimensions = "T"];
+        [default = 0, (dccl.field).udunits = "s"];
 
     optional string group_regex = 20 [default = ".*"];
     message TypeFilter

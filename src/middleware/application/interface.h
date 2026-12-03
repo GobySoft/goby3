@@ -210,8 +210,11 @@ template <typename Config> goby::middleware::Application<Config>::Application() 
     load_shared_libraries();
 
     if (app3_base_configuration_->has_geodesy())
-        configure_geodesy({app3_base_configuration_->geodesy().lat_origin_with_units(),
-                           app3_base_configuration_->geodesy().lon_origin_with_units()});
+    {
+        using Degrees = boost::units::quantity<boost::units::degree::plane_angle>;
+        configure_geodesy({app3_base_configuration_->geodesy().lat_origin_with_units<Degrees>(),
+                           app3_base_configuration_->geodesy().lon_origin_with_units<Degrees>()});
+    }
 
     if (app3_base_configuration_->has_intervehicle_cfg())
         configure_intervehicle();

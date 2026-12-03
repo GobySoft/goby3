@@ -30,7 +30,8 @@ if(DCCL_INCLUDE_DIR)
   protobuf_include_dirs("${DCCL_INCLUDE_DIR}")
 endif()
 
-# (dccl.field).udunits needs DCCL 5.2 or newer with a protoc-gen-dccl built with UDUNITS-2
+# Goby's messages declare their units with (dccl.field).udunits and use the Boost Units accessors
+# generated from it
 set(DCCL_UDUNITS_CHECK_DIR "${CMAKE_BINARY_DIR}/CMakeFiles/dccl_udunits_check")
 file(WRITE "${DCCL_UDUNITS_CHECK_DIR}/udunits_check.proto"
   "syntax = \"proto2\";\nimport \"dccl/option_extensions.proto\";\nmessage GobyDCCLUdunitsCheck { optional double x = 1 [(dccl.field).udunits = \"m\"]; }\n")
@@ -38,13 +39,14 @@ execute_process(
   COMMAND ${PROTOBUF_PROTOC_EXECUTABLE} --cpp_out ${DCCL_UDUNITS_CHECK_DIR} --dccl_out ${DCCL_UDUNITS_CHECK_DIR}
           -I${DCCL_UDUNITS_CHECK_DIR} -I${DCCL_INCLUDE_DIR} -I${PROTOBUF_INCLUDE_DIR}
           ${DCCL_UDUNITS_CHECK_DIR}/udunits_check.proto
-  RESULT_VARIABLE DCCL_UDUNITS_CHECK_RESULT OUTPUT_QUIET ERROR_QUIET)
+  RESULT_VARIABLE DCCL_UDUNITS_CHECK_RESULT OUTPUT_QUIET ERROR_VARIABLE DCCL_UDUNITS_CHECK_ERROR)
+set(DCCL_UDUNITS_CHECK_ACCESSORS "")
 if(DCCL_UDUNITS_CHECK_RESULT EQUAL 0)
-  set(DCCL_HAS_UDUNITS ON)
-else()
-  set(DCCL_HAS_UDUNITS OFF)
+  file(STRINGS "${DCCL_UDUNITS_CHECK_DIR}/udunits_check.pb.h" DCCL_UDUNITS_CHECK_ACCESSORS REGEX "x_with_units")
 endif()
-message(STATUS "\tDCCL supports (dccl.field).udunits: ${DCCL_HAS_UDUNITS}")
+if(NOT DCCL_UDUNITS_CHECK_ACCESSORS)
+  message(FATAL_ERROR "Goby requires DCCL 5.2 or newer, with its protoc-gen-dccl built with both UDUNITS-2 (libudunits2-dev) and Boost Units (libboost-dev): the DCCL found in ${DCCL_DIR} did not generate Boost Units accessors for a field with (dccl.field).udunits. ${DCCL_UDUNITS_CHECK_ERROR}")
+endif()
 
 #proj
 goby_find_required_package(Proj)
@@ -127,16 +129,12 @@ if(NETCDF_INCLUDE_DIR AND NETCDF_LIBRARY)
   set(NETCDF_LIBRARIES ${NETCDF_LIBRARY})
   include_directories(SYSTEM ${NETCDF_INCLUDE_DIR})
 endif()
-set(NETCDF_DOC_STRING "Enable NetCDF (CF conventions) output for 'goby log convert' (requires libnetcdf-dev: https://www.unidata.ucar.edu/software/netcdf, and DCCL 5.2 or newer for the units)")
-if(netCDF_FOUND AND DCCL_HAS_UDUNITS)
+set(NETCDF_DOC_STRING "Enable NetCDF (CF conventions) output for 'goby log convert' (requires libnetcdf-dev: https://www.unidata.ucar.edu/software/netcdf)")
+if(netCDF_FOUND)
   option(enable_netcdf ${NETCDF_DOC_STRING} ON)
 else()
   option(enable_netcdf ${NETCDF_DOC_STRING} OFF)
-  if(netCDF_FOUND)
-    message(">> setting enable_netcdf to OFF as DCCL does not support (dccl.field).udunits, so the files would have no units ... if you need this functionality: 1) install DCCL 5.2 or newer, built with UDUNITS-2; 2) run cmake -Denable_netcdf=ON")
-  else()
-    message(">> setting enable_netcdf to OFF ... if you need this functionality: 1) install libnetcdf-dev; 2) run cmake -Denable_netcdf=ON")
-  endif()
+  message(">> setting enable_netcdf to OFF ... if you need this functionality: 1) install libnetcdf-dev; 2) run cmake -Denable_netcdf=ON")
 endif()
 
 if(enable_netcdf)

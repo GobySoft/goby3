@@ -23,8 +23,7 @@ message SerializerTransporterKey
     required string type = 2;
     required string group = 3;
     optional uint32 group_numeric = 4;
-    optional uint64 serialize_time = 5
-        [(dccl.field) = {units {prefix: "micro" base_dimensions: "T"}}];
+    optional uint64 serialize_time = 5 [(dccl.field).udunits = "microsecond"];
     optional TransporterConfig cfg = 10;
     optional SerializerProtobufMetadata metadata = 20;
 }

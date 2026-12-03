@@ -70,20 +70,16 @@ message RockblockReceive
     option (dccl.msg).unit_system = "si";
 
     optional int32 momsn = 1;
-    optional double iridium_latitude = 2 [(dccl.field) = {
-        units { derived_dimensions: "plane_angle" system: "angle::degree" }
-    }];
-    optional double iridium_longitude = 3 [(dccl.field) = {
-        units { derived_dimensions: "plane_angle" system: "angle::degree" }
-    }];
+    optional double iridium_latitude = 2
+        [(dccl.field).udunits = "degrees_north"];
+    optional double iridium_longitude = 3
+        [(dccl.field).udunits = "degrees_east"];
 
     // Short Burst Data Developers Guide:
     // The CEP radius provides the radius (in Kilometers) around the center
     // point within which the IMEI is located with a 80% probability of
     // accuracy.
-    optional double iridium_cep_radius = 4 [
-        (dccl.field) = { units { prefix: "kilo" derived_dimensions: "length" } }
-    ];
+    optional double iridium_cep_radius = 4 [(dccl.field).udunits = "km"];
 
     optional int32 serial = 5;
     optional string imei = 6;

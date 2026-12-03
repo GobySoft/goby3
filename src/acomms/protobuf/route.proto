@@ -39,7 +39,7 @@ message RouteCommand
     optional uint64 time = 3 [
         (dccl.field).in_head = true,
         (dccl.field).codec = "_time",
-        (dccl.field).units = {prefix: "micro" base_dimensions: "T"}
+        (dccl.field).udunits = "microsecond"
     ];
     optional StaticRoute new_route = 4;
 }

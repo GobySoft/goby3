@@ -37,13 +37,13 @@ message PortalConfig
             default = 1.0,
             (goby.field).description =
                 "Time to wait before resending the same data (ARQ wait).",
-            (dccl.field) = { units { base_dimensions: "T" } }
+            (dccl.field).udunits = "s"
         ];
 
         optional double modem_report_interval = 21 [
             default = 10.0,
             (goby.field).description = "Time between modem reports",
-            (dccl.field) = { units { base_dimensions: "T" } }
+            (dccl.field).udunits = "s"
         ];
 
         message RestartOnFailure
@@ -53,7 +53,7 @@ message PortalConfig
                 (goby.field).description =
                     "Time from a driver failure to the next attempt to "
                     "start a new driver",
-                (dccl.field) = { units { base_dimensions: "T" } }
+                (dccl.field).udunits = "s"
             ];
         }
         optional RestartOnFailure restart_on_failure = 22
@@ -120,10 +120,8 @@ message Subscription
         [(dccl.field) = { min: 1 max: 16 in_head: true }];
 
     required Header header = 2;
-    optional uint64 time = 3 [(dccl.field) = {
-        omit: true
-        units { prefix: "micro" base_dimensions: "T" }
-    }];
+    optional uint64 time = 3
+        [(dccl.field) = { omit: true udunits: "microsecond" }];
 
     enum Action
     {
@@ -177,7 +175,7 @@ message AckData
 
     required int64 latency = 2 [
         (goby.field).description = "Time between queuing and acknowledgement",
-        (dccl.field) = { units { prefix: "micro" base_dimensions: "T" } }
+        (dccl.field).udunits = "microsecond"
     ];
 }
 
@@ -193,7 +191,7 @@ message ExpireData
 
     required int64 latency = 2 [
         (goby.field).description = "Time between queuing and expiration",
-        (dccl.field) = { units { prefix: "micro" base_dimensions: "T" } }
+        (dccl.field).udunits = "microsecond"
     ];
 
     enum ExpireReason
@@ -242,10 +240,8 @@ message SubscriptionPersistCollection
         unit_system: "si"
     };
 
-    required uint64 time = 1 [(dccl.field) = {
-        omit: true
-        units { prefix: "micro" base_dimensions: "T" }
-    }];
+    required uint64 time = 1
+        [(dccl.field) = { omit: true udunits: "microsecond" }];
     repeated Subscription subscription = 2;
 }
 

@@ -80,12 +80,13 @@ message PubSubTestPublish
     required string value = 4 [(goby.field).description =
                                    "TextFormat (PROTOBUF/DCCL) or JSON (JSON) message contents"];
     optional uint32 repeat = 5 [default = 1];
-    optional double interval = 6 [default = 0, (dccl.field).units.base_dimensions = "T"];
+    optional double interval = 6 [default = 0, (dccl.field).udunits = "s"];
     optional double delay = 7 [
         default = 0,
-        (dccl.field).units.base_dimensions = "T",
-        (goby.field).description = "Wait this long after arming the run's expectations "
-                                   "before publishing"
+        (dccl.field).udunits = "s",
+        (goby.field).description =
+            "Wait this long after arming the run's expectations "
+            "before publishing"
     ];
 
     // intervehicle endpoints only
@@ -137,9 +138,11 @@ message PubSubTestExpect
     optional uint32 max_count = 12
         [(goby.field).description = "More than this many matching messages fails the expectation "
                                     "(ignored if 'count' is set)"];
-    optional double timeout = 13
-        [(dccl.field).units.base_dimensions = "T",
-         (goby.field).description = "Defaults to the run timeout, then the test default_timeout"];
+    optional double timeout = 13 [
+        (dccl.field).udunits = "s",
+        (goby.field).description =
+            "Defaults to the run timeout, then the test default_timeout"
+    ];
 
     optional string match = 20
         [(goby.field).description =
@@ -170,11 +173,13 @@ message PubSubTestStep
     optional string name = 1;
     repeated PubSubTestPublish publish = 10;
     repeated PubSubTestExpect expect = 11;
-    optional double timeout = 20
-        [(dccl.field).units.base_dimensions = "T",
-         (goby.field).description = "Default timeout for this step's expectations"];
+    optional double timeout = 20 [
+        (dccl.field).udunits = "s",
+        (goby.field).description =
+            "Default timeout for this step's expectations"
+    ];
     optional double wait = 21 [
-        (dccl.field).units.base_dimensions = "T",
+        (dccl.field).udunits = "s",
         (goby.field).description =
             "Hold this step open for at least this long (seconds). With no publish or expect "
             "entries it is a plain pause."
@@ -195,11 +200,12 @@ message PubSubTestRun
     repeated PubSubTestPublish publish = 10;
     repeated PubSubTestExpect expect = 11;
 
-    optional double timeout = 20
-        [(dccl.field).units.base_dimensions = "T",
-         (goby.field).description = "Default timeout for this run's expectations"];
+    optional double timeout = 20 [
+        (dccl.field).udunits = "s",
+        (goby.field).description = "Default timeout for this run's expectations"
+    ];
     optional double wait = 21 [
-        (dccl.field).units.base_dimensions = "T",
+        (dccl.field).udunits = "s",
         (goby.field).description =
             "Hold this run open for at least this long (seconds); only for a run without "
             "steps. With no publish or expect entries it is a plain pause."
@@ -236,13 +242,13 @@ message PubSubTestRequireApp
     optional string endpoint = 1
         [(goby.field).description = "Endpoint name. Defaults to the first declared endpoint"];
     repeated string name = 2 [(goby.field).description = "Application names that must respond"];
-    optional double timeout = 3 [default = 30, (dccl.field).units.base_dimensions = "T"];
+    optional double timeout = 3 [default = 30, (dccl.field).udunits = "s"];
     optional bool require_ok = 4
         [default = false,
          (goby.field).description = "Also require each application to report HEALTH__OK"];
     optional double request_interval = 5 [
         default = 1,
-        (dccl.field).units.base_dimensions = "T",
+        (dccl.field).udunits = "s",
         (goby.field).description =
             "How often to publish HealthRequest. Requests stop once a goby_coroner report is seen, "
             "after which the coroner's report is used instead."
@@ -254,10 +260,11 @@ message PubSubTest
     option (dccl.msg).unit_system = "si";
 
     optional string name = 1;
-    optional double default_timeout = 2 [default = 5, (dccl.field).units.base_dimensions = "T"];
+    optional double default_timeout = 2
+        [default = 5, (dccl.field).udunits = "s"];
     optional double connect_timeout = 3 [
         default = 10,
-        (dccl.field).units.base_dimensions = "T",
+        (dccl.field).udunits = "s",
         (goby.field).description = "Time allowed for all endpoints to connect"
     ];
 
@@ -290,7 +297,7 @@ message PubSubTestExpectReport
         [(goby.field).description = "Messages on the group/type that failed match or conditions"];
     optional uint32 min_count = 7;
     optional uint32 max_count = 8;
-    optional double elapsed = 9 [(dccl.field).units.base_dimensions = "T"];
+    optional double elapsed = 9 [(dccl.field).udunits = "s"];
     optional string reason = 10;
     optional string last_rejected = 11
         [(goby.field).description = "Why the most recent rejected message was rejected"];
@@ -310,10 +317,10 @@ message PubSubTestStepReport
 
     optional string name = 1;
     required PubSubTestResult result = 2;
-    optional double elapsed = 3 [(dccl.field).units.base_dimensions = "T"];
+    optional double elapsed = 3 [(dccl.field).udunits = "s"];
     repeated PubSubTestPublishReport publish = 4;
     repeated PubSubTestExpectReport expect = 5;
-    optional double wait = 6 [(dccl.field).units.base_dimensions = "T"];
+    optional double wait = 6 [(dccl.field).udunits = "s"];
 }
 
 message PubSubTestRunReport
@@ -323,11 +330,11 @@ message PubSubTestRunReport
     optional string name = 1;
     optional PubSubTestRunMode mode = 2;
     required PubSubTestResult result = 3;
-    optional double elapsed = 4 [(dccl.field).units.base_dimensions = "T"];
+    optional double elapsed = 4 [(dccl.field).udunits = "s"];
     repeated PubSubTestStepReport step = 5;
     repeated PubSubTestPublishReport publish = 6;
     repeated PubSubTestExpectReport expect = 7;
-    optional double wait = 8 [(dccl.field).units.base_dimensions = "T"];
+    optional double wait = 8 [(dccl.field).udunits = "s"];
 }
 
 message PubSubTestRequireAppReport
@@ -339,7 +346,7 @@ message PubSubTestRequireAppReport
     repeated string name = 3;
     repeated string missing = 4;
     repeated string unhealthy = 5;
-    optional double elapsed = 6 [(dccl.field).units.base_dimensions = "T"];
+    optional double elapsed = 6 [(dccl.field).udunits = "s"];
     optional bool from_coroner = 7
         [(goby.field).description = "True if a goby_coroner report was used"];
 }
@@ -368,8 +375,9 @@ message PubSubTestFixtureReport
     required string name = 1;
     required PubSubTestResult result = 2;
     optional double ready_time = 3 [
-        (dccl.field).units.base_dimensions = "T",
-        (goby.field).description = "Seconds from start until the fixture was ready"
+        (dccl.field).udunits = "s",
+        (goby.field).description =
+            "Seconds from start until the fixture was ready"
     ];
     optional string reason = 4;
     optional string log_file = 5;
@@ -387,7 +395,7 @@ message PubSubTestReport
 
     optional string name = 1;
     required PubSubTestResult result = 2;
-    optional double elapsed = 3 [(dccl.field).units.base_dimensions = "T"];
+    optional double elapsed = 3 [(dccl.field).udunits = "s"];
     optional string error = 4 [(goby.field).description = "Set when result is ERROR"];
 
     repeated PubSubTestRequireAppReport require_app = 10;

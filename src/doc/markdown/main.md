@@ -116,8 +116,8 @@ libboost-dev libboost-system-dev libboost-date-time-dev libboost-program-options
 libprotobuf-dev libprotoc-dev protobuf-compiler
 # PROJ Geodetic Projections
 libproj-dev
-# DCCL
-libdccl4-dev dccl4-compiler
+# DCCL (5.2 or newer)
+libdccl5-dev dccl5-compiler
 ```
 
 Once you have resolved the dependencies, you can build from source using these steps:

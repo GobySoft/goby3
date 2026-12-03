@@ -48,18 +48,10 @@ message Position
     }
 
     optional TurnInfo turn_info = 5 [default = TURN_INFO__NO_TURN_INFORMATION];
-    optional float turn_rate = 6 [(dccl.field) = {
-        min: -0.21
-        max: 0.21
-        precision: 3
-        units {derived_dimensions: "angular_velocity"}
-    }];
-    optional float speed_over_ground = 7 [(dccl.field) = {
-        min: 0
-        max: 52.6
-        precision: 1
-        units {derived_dimensions: "velocity"}
-    }];
+    optional float turn_rate = 6
+        [(dccl.field) = { min: -0.21 max: 0.21 precision: 3 udunits: "rad/s" }];
+    optional float speed_over_ground = 7
+        [(dccl.field) = { min: 0 max: 52.6 precision: 1 udunits: "m/s" }];
     enum PositionAccuracy
     {
         ACCURACY__LOW__ABOVE_10_METERS = 0;
@@ -72,29 +64,22 @@ message Position
         min: -90
         max: 90
         precision: 6
-        units {derived_dimensions: "plane_angle" system: "angle::degree"}
+        udunits: "degrees_north"
     }];
     optional double lon = 10 [(dccl.field) = {
         min: -180
         max: 180
         precision: 6
-        units {derived_dimensions: "plane_angle" system: "angle::degree"}
+        udunits: "degrees_east"
     }];
 
-    optional float course_over_ground = 11 [(dccl.field) = {
-        min: 0
-        max: 360
-        precision: 0
-        units {derived_dimensions: "plane_angle" system: "angle::degree"}
-    }];
-    optional float true_heading = 12 [(dccl.field) = {
-        min: 0
-        max: 360
-        units {derived_dimensions: "plane_angle" system: "angle::degree"}
-    }];
+    optional float course_over_ground = 11
+        [(dccl.field) = { min: 0 max: 360 precision: 0 udunits: "degree" }];
+    optional float true_heading = 12
+        [(dccl.field) = { min: 0 max: 360 udunits: "degree" }];
     optional int32 report_second = 13
-        [(dccl.field) = {omit: true units {derived_dimensions: "time"}}];
-    
+        [(dccl.field) = { omit: true udunits: "s" }];
+
     optional bool raim = 14
         [(dccl.field).omit =
              true];  // Receiver Autonomous Integrity Monitoring (RAIM)
@@ -224,13 +209,13 @@ message Voyage
 
     optional ShipType type = 7 [default = TYPE__NOT_AVAILABLE];
     optional uint32 to_bow = 8
-        [(dccl.field) = {min: 0 max: 511 units {derived_dimensions: "length"}}];
+        [(dccl.field) = { min: 0 max: 511 udunits: "m" }];
     optional uint32 to_stern = 9
-        [(dccl.field) = {min: 0 max: 511 units {derived_dimensions: "length"}}];
+        [(dccl.field) = { min: 0 max: 511 udunits: "m" }];
     optional uint32 to_port = 10
-        [(dccl.field) = {min: 0 max: 63 units {derived_dimensions: "length"}}];
+        [(dccl.field) = { min: 0 max: 63 udunits: "m" }];
     optional uint32 to_starboard = 11
-        [(dccl.field) = {min: 0 max: 63 units {derived_dimensions: "length"}}];
+        [(dccl.field) = { min: 0 max: 63 udunits: "m" }];
 
     enum FixType
     {
@@ -249,11 +234,7 @@ message Voyage
     optional uint32 eta_day = 14 [(dccl.field) = {min: 1 max: 31}];
     optional uint32 eta_hour = 15 [(dccl.field) = {min: 0 max: 23}];
     optional uint32 eta_minute = 16 [(dccl.field) = {min: 0 max: 59}];
-    optional float draught = 17 [(dccl.field) = {
-        min: 0
-        max: 25.5
-        precision: 1
-        units {derived_dimensions: "length"}
-    }];
+    optional float draught = 17
+        [(dccl.field) = { min: 0 max: 25.5 precision: 1 udunits: "m" }];
     optional string destination = 18 [(dccl.field).max_length = 20];
 }

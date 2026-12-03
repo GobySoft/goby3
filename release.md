@@ -20,8 +20,9 @@
 - `goby log convert --format HDF5` leaves out Protobuf descriptors: fields whose type is from `google/protobuf/descriptor.proto` (such as the `FileDescriptorProto`s in intervehicle `Subscription` metadata, which were not written but were held in memory) and entries of these types. `--hdf5_include_descriptors` writes them.
 - `goby log convert --format HDF5` bounds the memory used to buffer messages: once its estimate passes `--hdf5_max_buffer_mb` (default 32), the message type holding the most is written out and its datasets are chunked; 0 holds every message as before. Chunks are now sized to their data (string chunks were always 256 characters wide), so files written with `--hdf5_chunk_length` are up to about half the size.
 - `(goby.field).cf` and `(goby.msg).cf` declare Climate and Forecast (CF) metadata for a field (`standard_name`, `long_name`, `positive`, `omit`, other attributes) and for a message type; `goby log convert` takes additions and overrides to these as `cf_variable` (which can also give the field's `udunits`) and `cf_message` ([#527](https://github.com/GobySoft/goby3/pull/527)).
-- `goby log convert --format HDF5` writes a `units` attribute from each field's `(dccl.field).udunits` (DCCL 5.2 or newer) or `cf_variable`, a `standard_name` attribute from its `(goby.field).cf`, and `units` on `_utime_` ([#527](https://github.com/GobySoft/goby3/pull/527)).
+- `goby log convert --format HDF5` writes a `units` attribute from each field's `(dccl.field).udunits` or `cf_variable`, a `standard_name` attribute from its `(goby.field).cf`, and `units` on `_utime_` ([#527](https://github.com/GobySoft/goby3/pull/527)).
 - `goby log convert --format NETCDF` writes NetCDF-4 files that follow the CF conventions (default `<input>.nc`): a group for each Goby group and message type, with units, standard names and the other `(goby.field).cf` attributes on each variable, and CF trajectories for types that hold a latitude and longitude. `(goby.msg).cf.time_field` (or `cf_message`) uses a field of the message as the time coordinate in place of the time logged; `netcdf_attribute` adds global attributes, and `--netcdf_compression_level` and `--netcdf_max_buffer_mb` set compression and the memory bound. Needs the NetCDF C library (`enable_netcdf`) ([#531](https://github.com/GobySoft/goby3/pull/531)).
+- Goby's messages declare their units with `(dccl.field).udunits` (was `(dccl.field).units`), each in the unit it had, and `NodeStatus`, `CTDSample`, `LatLonPoint` and the gpsd messages declare CF standard names, so `goby log convert` writes them with units, standard names and trajectories. **Breaking:** `field_with_units()` called without a type now returns the SI unit for fields in degrees (radians), degrees per second, Celsius (kelvin), rpm and `iridium_cep_radius` (m); name the unit wanted, e.g. `lat_with_units<boost::units::quantity<boost::units::degree::plane_angle>>()`. Setters, typed getters and the DCCL encoding are unchanged; the DCCL hash of a message that holds one of these fields changes ([#532](https://github.com/GobySoft/goby3/pull/532)).
 - `goby log convert` is faster: DEBUG_TEXT 1.4x to 2.4x, JSON about 1.2x, and a regex selection costs nothing per entry. `goby log summary` is about 1.9x faster.
 
 ### Language bindings
@@ -51,6 +52,10 @@
 - The Map tab's `action`s add buttons and right-click menu entries (on the map or a vehicle) that publish configured messages, with the point or vehicle clicked filled in as `$(LAT)`, `$(LON)`, `$(XPOS)`, `$(YPOS)` and `$(NAME)`; `confirm` asks first ([#498](https://github.com/GobySoft/goby3/pull/498)).
 - A Map action whose `value` uses `$(POINTS)` sends a route built by right-clicking the map (Add to route, Undo point, Clear route), each point written with the publish's `point` template and joined by `point_separator` ([#502](https://github.com/GobySoft/goby3/pull/502)).
 - The Map tab's Ruler measures range and true bearing (and x/y with `app.geodesy`) between points, vehicles it follows, and the nearest edge of a feature such as an op box ([#506](https://github.com/GobySoft/goby3/pull/506)).
+
+### Build
+
+- Goby requires DCCL 5.2 or newer, built with UDUNITS-2 and Boost Units (`libdccl5-dev dccl5-compiler`) ([#532](https://github.com/GobySoft/goby3/pull/532)).
 
 ### Documentation
 

@@ -221,7 +221,7 @@ Protobuf descriptors are left out: fields whose type comes from `google/protobuf
 
 #### Units and standard names
 
-Each field's dataset gets a `units` attribute when the field declares its unit as a [UDUNITS-2](https://docs.unidata.ucar.edu/udunits/current/) string with `(dccl.field).udunits` (which needs Goby built against DCCL 5.2 or newer), and a `standard_name` attribute when it declares a name from the [CF standard name table](https://cfconventions.org/Data/cf-standard-names/current/build/cf-standard-name-table.html) with `(goby.field).cf`:
+Each field's dataset gets a `units` attribute when the field declares its unit as a [UDUNITS-2](https://docs.unidata.ucar.edu/udunits/current/) string with `(dccl.field).udunits`, and a `standard_name` attribute when it declares a name from the [CF standard name table](https://cfconventions.org/Data/cf-standard-names/current/build/cf-standard-name-table.html) with `(goby.field).cf`:
 
 ```protobuf
 import "dccl/option_extensions.proto";
@@ -242,6 +242,8 @@ message CTD
 
 The unit is written as declared (`degC`), and values are not converted. A field with the standard name `time` and a unit of time is a time since the Unix epoch: its `units` are written as `s since 1970-01-01T00:00:00Z`, as are those of `_utime_` (`microseconds since ...`).
 
+Goby's own messages declare their units in this way. `NodeStatus`, `CTDSample`, `LatLonPoint` and the gpsd messages also declare the standard names of their times, positions, attitudes, speeds and seawater measurements.
+
 For messages that can't be recompiled (or logs already written), `cf_variable` in the configuration gives or overrides both. `type` is the message that holds the field, wherever that message is embedded, and `field` may be a path (`sample.temp`):
 
 ```
@@ -257,7 +259,7 @@ cf_variable {
 
 ### NetCDF
 
-[NetCDF](https://www.unidata.ucar.edu/software/netcdf/) files that follow the [Climate and Forecast (CF) conventions](https://cfconventions.org) carry their units, times and positions in a form that tools such as xarray, MATLAB, Panoply and ncview understand. This format needs Goby built with the NetCDF C library (`libnetcdf-dev`), and DCCL 5.2 or newer for the units.
+[NetCDF](https://www.unidata.ucar.edu/software/netcdf/) files that follow the [Climate and Forecast (CF) conventions](https://cfconventions.org) carry their units, times and positions in a form that tools such as xarray, MATLAB, Panoply and ncview understand. This format needs Goby built with the NetCDF C library (`libnetcdf-dev`).
 
 ```
 goby log convert /var/log/goby --format NETCDF

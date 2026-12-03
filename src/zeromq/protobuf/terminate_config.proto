@@ -16,5 +16,5 @@ message TerminateConfig
     repeated uint32 target_pid = 4;
 
     optional float response_timeout = 5
-        [default = 10, (dccl.field).units.base_dimensions = "T"];
+        [default = 10, (dccl.field).udunits = "s"];
 }

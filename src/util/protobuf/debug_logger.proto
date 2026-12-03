@@ -52,7 +52,7 @@ message GLogConfig
         optional uint32 log_rotate_sec = 4 [
             (goby.field).description =
                 "How often to rotate the glog file, in seconds.",
-            (dccl.field).units.base_dimensions = "T",
+            (dccl.field).udunits = "s",
             (goby.field).cfg = { action: ADVANCED }
         ];
 
