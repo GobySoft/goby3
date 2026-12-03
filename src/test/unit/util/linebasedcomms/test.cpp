@@ -30,6 +30,18 @@
 
 using goby::glog;
 
+// The I/O threads publish asynchronously, so retry for up to 10 s
+template <typename Condition> bool wait_for(Condition condition)
+{
+    for (int i = 0; i < 1000; ++i)
+    {
+        if (condition())
+            return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    return false;
+}
+
 int main(int /*argc*/, char* argv[])
 {
     glog.add_stream(goby::util::logger::DEBUG3, &std::cerr);
@@ -43,15 +55,13 @@ int main(int /*argc*/, char* argv[])
     client.start();
     client2.start();
 
-    int count = 0;
-    while (!(server.active() && client.active() && client2.active()) && count < 100)
-    {
-        glog.is_verbose() && glog << "Waiting for active" << std::endl;
-        usleep(1e5);
-        ++count;
-    }
-
-    assert(server.active() && client.active() && client2.active());
+    // remote_endpoints() does not poll: server.active() must run first
+    assert(wait_for(
+        [&]()
+        {
+            return server.active() && client.active() && client2.active() &&
+                   server.remote_endpoints().size() == 2;
+        }));
 
     glog.is_verbose() && glog << "Client local: " << client.local_endpoint()
                               << ", remote: " << client.remote_endpoint() << std::endl;
@@ -77,10 +87,8 @@ int main(int /*argc*/, char* argv[])
         assert(!client.readline(&line));
         std::string test_string = "hello,world\r\n";
         client.write(test_string);
-        std::this_thread::sleep_for(std::chrono::seconds(1));
         goby::util::protobuf::Datagram d;
-        bool data_was_read = server.readline(&d);
-        assert(data_was_read);
+        assert(wait_for([&]() { return server.readline(&d); }));
         std::cout << "client to server:" << d.ShortDebugString() << std::endl;
         assert(d.data() == test_string);
         client_endpoint = d.src();
@@ -95,9 +103,8 @@ int main(int /*argc*/, char* argv[])
         assert(!client.readline(&line));
         std::string test_string = "hello,world!\r\n";
         client.write(test_string);
-        std::this_thread::sleep_for(std::chrono::seconds(1));
         std::string s;
-        assert(server.readline(&s));
+        assert(wait_for([&]() { return server.readline(&s); }));
         assert(s == test_string);
         assert(!server.readline(&line));
         assert(!client.readline(&line));
@@ -113,8 +120,7 @@ int main(int /*argc*/, char* argv[])
         d.set_data(test_string2);
         d.set_dest(client_endpoint);
         server.write(d);
-        std::this_thread::sleep_for(std::chrono::seconds(1));
-        assert(client.readline(&line));
+        assert(wait_for([&]() { return client.readline(&line); }));
         assert(line == test_string2);
         assert(!client2.readline(&line));
     }
@@ -124,9 +130,8 @@ int main(int /*argc*/, char* argv[])
         std::string line1, line2;
         std::string test_string3 = "hello,world3\r\n";
         server.write(test_string3);
-        std::this_thread::sleep_for(std::chrono::seconds(1));
-        assert(client.readline(&line1));
-        assert(client2.readline(&line2));
+        assert(wait_for([&]() { return client.readline(&line1); }));
+        assert(wait_for([&]() { return client2.readline(&line2); }));
         assert(line1 == test_string3);
         assert(line2 == test_string3);
         assert(!server.readline(&line1));
