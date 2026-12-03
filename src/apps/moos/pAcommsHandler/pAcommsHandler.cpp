@@ -886,7 +886,7 @@ void goby::apps::moos::CpAcommsHandler::translate_and_push(
 }
 
 void goby::apps::moos::CpAcommsHandler::driver_reset(
-    const std::shared_ptr<goby::acomms::ModemDriverBase>& driver,
+    std::shared_ptr<goby::acomms::ModemDriverBase> driver,
     const goby::acomms::ModemDriverException& e,
     pAcommsHandlerConfig::DriverFailureApproach::DriverFailureTechnique
         technique /* = cfg_.driver_failure_approach().technique() */)
