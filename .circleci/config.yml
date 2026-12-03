@@ -53,39 +53,39 @@ environment-template-resolute: &environment-template-resolute
 ## Pre-declare Docker containers
 
 docker-base-bookworm: &docker-base-bookworm
-  - image: gobysoft/goby3-debian-build-base:12.1
+  - image: gobysoft/goby3-debian-build-base:12.2
 docker-arm64-bookworm: &docker-arm64-bookworm
-  - image: gobysoft/goby3-debian-build-arm64:12.1
+  - image: gobysoft/goby3-debian-build-arm64:12.2
 docker-armhf-bookworm: &docker-armhf-bookworm
-  - image: gobysoft/goby3-debian-build-armhf:12.1
+  - image: gobysoft/goby3-debian-build-armhf:12.2
 
 docker-base-trixie: &docker-base-trixie
-  - image: gobysoft/goby3-debian-build-base:13.1
+  - image: gobysoft/goby3-debian-build-base:13.2
 docker-arm64-trixie: &docker-arm64-trixie
-  - image: gobysoft/goby3-debian-build-arm64:13.1
+  - image: gobysoft/goby3-debian-build-arm64:13.2
 docker-armhf-trixie: &docker-armhf-trixie
-  - image: gobysoft/goby3-debian-build-armhf:13.1
+  - image: gobysoft/goby3-debian-build-armhf:13.2
     
 docker-base-jammy: &docker-base-jammy
-  - image: gobysoft/goby3-ubuntu-build-base:22.04.1
+  - image: gobysoft/goby3-ubuntu-build-base:22.04.2
 docker-arm64-jammy: &docker-arm64-jammy
-  - image: gobysoft/goby3-ubuntu-build-arm64:22.04.1
+  - image: gobysoft/goby3-ubuntu-build-arm64:22.04.2
 docker-armhf-jammy: &docker-armhf-jammy
-  - image: gobysoft/goby3-ubuntu-build-armhf:22.04.1
+  - image: gobysoft/goby3-ubuntu-build-armhf:22.04.2
 
 docker-base-noble: &docker-base-noble
-  - image: gobysoft/goby3-ubuntu-build-base:24.04.2
+  - image: gobysoft/goby3-ubuntu-build-base:24.04.3
 docker-arm64-noble: &docker-arm64-noble
-  - image: gobysoft/goby3-ubuntu-build-arm64:24.04.2
+  - image: gobysoft/goby3-ubuntu-build-arm64:24.04.3
 docker-armhf-noble: &docker-armhf-noble
-  - image: gobysoft/goby3-ubuntu-build-armhf:24.04.2
+  - image: gobysoft/goby3-ubuntu-build-armhf:24.04.3
 
 docker-base-resolute: &docker-base-resolute
-  - image: gobysoft/goby3-ubuntu-build-base:26.04.1
+  - image: gobysoft/goby3-ubuntu-build-base:26.04.2
 docker-arm64-resolute: &docker-arm64-resolute
-  - image: gobysoft/goby3-ubuntu-build-arm64:26.04.1
+  - image: gobysoft/goby3-ubuntu-build-arm64:26.04.2
 docker-armhf-resolute: &docker-armhf-resolute
-  - image: gobysoft/goby3-ubuntu-build-armhf:26.04.1
+  - image: gobysoft/goby3-ubuntu-build-armhf:26.04.2
     
 ## Pre-declare job templates
 job-template-amd64: &job-template-amd64
@@ -95,24 +95,15 @@ job-template-amd64: &job-template-amd64
     - checkout
     - run: &run-add-continuous-packages
         name: Add continuous build package sources.list (if not a tagged release)
-        # TODO: Remove check for gobysoft.gpg once all Docker containers move off apt-key (resolute/trixie and newer)
         command: |
           [ -z "${CIRCLE_TAG}" ] &&
-          (if [ -f /etc/apt/keyrings/gobysoft.gpg ]; then
-          echo "deb [signed-by=/etc/apt/keyrings/gobysoft.gpg] http://packages.gobysoft.org/ubuntu/continuous/ ${DISTRO_RELEASE_CODENAME}/"
-          else
-          echo "deb http://packages.gobysoft.org/ubuntu/continuous/ ${DISTRO_RELEASE_CODENAME}/"
-          fi >> /etc/apt/sources.list.d/gobysoft_continuous.list) || true
+          echo "deb [signed-by=/etc/apt/keyrings/gobysoft.gpg] http://packages.gobysoft.org/ubuntu/continuous/ ${DISTRO_RELEASE_CODENAME}/" >> /etc/apt/sources.list.d/gobysoft_continuous.list ||
+          true
     - run: &run-update-apt
         name: Update apt packages
-        # TODO: Remove libdccl5-dev from this command once all Docker containers are updated to include it
         command: |
           apt-get update
           apt-get dist-upgrade -y
-          apt-get install libdccl5-dev:${TARGET_ARCH} libdccl5:${TARGET_ARCH} dccl5-compiler -y || true
-    - run: &run-install-ccache
-        name: Install ccache
-        command: apt-get install -y ccache
     - restore_cache: &restore-ccache
         keys:
           - ccache-v2-{{ .Environment.CIRCLE_JOB }}-{{ .Branch }}-
@@ -140,23 +131,11 @@ job-template-deb-amd64: &job-template-deb-amd64
   <<: *job-template-amd64
   steps:
     - run: *run-add-continuous-packages
-    - run: &run-add-zenoh-packages
-        name: Add the Eclipse Zenoh package repository
-        # Eclipse publishes Zenoh rather than the distributions or packages.gobysoft.org. The
-        # cross builds resolve libzenohc-dev for their host architecture from here too, so this
-        # step belongs to the template both they and the native builds share.
-        # Flat repository: one set of packages for every release, so no codename component.
-        command: |
-          apt-get update && apt-get -y install curl gnupg &&
-          install -d -m 0755 /etc/apt/keyrings &&
-          curl -fsSL https://download.eclipse.org/zenoh/debian-repo/zenoh-public-key | gpg --dearmor -o /etc/apt/keyrings/zenoh.gpg &&
-          echo "deb [signed-by=/etc/apt/keyrings/zenoh.gpg] https://download.eclipse.org/zenoh/debian-repo/ /" > /etc/apt/sources.list.d/eclipse_zenoh.list
     - run: *run-update-apt
     # releases compile clean; continuous builds reuse the objects of the one before
     - unless:
         condition: << pipeline.git.tag >>
         steps:
-          - run: *run-install-ccache
           - restore_cache: *restore-ccache
     - run: &run-import-gpg
         name: Import GPG key
@@ -184,7 +163,7 @@ job-template-deb-amd64: &job-template-deb-amd64
           sed -i "s/DISTRORELEASEVERSION/${DISTRO_RELEASE_VERSION}/;s/DISTRORELEASECODENAME/${DISTRO_RELEASE_CODENAME}/" ${CIRCLE_WORKING_DIRECTORY}/debian/changelog
     - run: &run-install-build-deps
         name: Install build dependencies the image does not already have
-        # TODO: Remove once the Docker images are rebuilt and have the new (Python) dependencies.
+        # goby-debian can gain a dependency between image rebuilds
         command: |
           mkdir -p /root/build-deps && cd /root/build-deps &&
           apt-get update &&
@@ -201,7 +180,7 @@ job-template-deb-amd64: &job-template-deb-amd64
           quilt new 01-patch-version
           quilt add CMakeLists.txt
           # keep CMakeLists.txt's version, which leads the last tag between a release's version bump and its tag
-          export NEWVERSION_SUFFIX="$(echo ${NEWVERSION} | grep -o '+.*' || true)"
+          export NEWVERSION_SUFFIX="$(echo ${NEWVERSION} | grep -o '[~+].*' || true)"
           sed -i "s/^set(GOBY_VERSION_PATCH *\"\([^\"+]*\)[^\"]*\"/set(GOBY_VERSION_PATCH \"\1${NEWVERSION_SUFFIX}\"/" CMakeLists.txt
           quilt refresh                  
     - run: &run-build-pkg
@@ -329,6 +308,12 @@ workflows:
       - amd64-resolute-zenoh-build:
           <<: *filter-template-non-master
 
+      # every branch and tag, so a release cannot be uploaded with a broken ABI
+      - amd64-resolute-abi-check:
+          filters:
+            tags:
+              only: /.*/
+
       - get-orig-source:
           <<: *filter-template-master-only
 
@@ -422,6 +407,7 @@ workflows:
             branches:
               ignore: /.*/
           requires:
+            - amd64-resolute-abi-check
             - amd64-bookworm-deb-build
             - amd64-trixie-deb-build
             - arm64-bookworm-deb-build
@@ -472,9 +458,16 @@ jobs:
       - run:
           name: Get original source tarball
           command: |
-            # use long format for continuous builds so they always rank after release builds
-            [ -z "${CIRCLE_TAG}" ] && export DESCRIBE_ARGS="--long" || export DESCRIBE_ARGS=""
-            export NEWVERSION="$(git describe --tags HEAD ${DESCRIBE_ARGS} | sed 's/_/~/' | sed 's/-/+/g')"
+            CMAKE_VERSION="$(sed -n 's/^set(GOBY_VERSION_\(MAJOR\|MINOR\|PATCH\) *"\([^"]*\)")/\2/p' CMakeLists.txt | paste -sd.)"
+            if git rev-parse -q --verify "refs/tags/$(echo ${CMAKE_VERSION} | sed 's/~/_/')" > /dev/null; then
+              # use long format for continuous builds so they always rank after release builds
+              [ -z "${CIRCLE_TAG}" ] && export DESCRIBE_ARGS="--long" || export DESCRIBE_ARGS=""
+              export NEWVERSION="$(git describe --tags HEAD ${DESCRIBE_ARGS} | sed 's/_/~/' | sed 's/-/+/g')"
+            else
+              # CMakeLists.txt is ahead of the last release (a new minor series), so sort before it
+              LAST_TAG="$(git describe --tags --abbrev=0 --match "3.*" HEAD)"
+              export NEWVERSION="${CMAKE_VERSION}~$(git rev-list ${LAST_TAG}..HEAD --count)+g$(git rev-parse --short HEAD)"
+            fi
             git config tar.tar.xz.command "xz -c" &&
             mkdir -p /root/src &&
             git archive --prefix=goby3-${NEWVERSION}/ -o /root/src/goby3_${NEWVERSION}.orig.tar.xz HEAD;
@@ -512,6 +505,33 @@ jobs:
       <<: *environment-template-common
       <<: *environment-template-ccache
       <<: *environment-template-resolute
+
+  # Patch releases must keep the ABI of their series (see scripts/abi_check.sh)
+  amd64-resolute-abi-check:
+    <<: *job-template-amd64
+    docker: *docker-base-resolute
+    environment:
+      <<: *environment-template-common
+      <<: *environment-template-ccache
+      <<: *environment-template-resolute
+    steps:
+      - checkout
+      - run:
+          name: Fetch release tags
+          # without them the check would find no release to compare against and pass
+          command: git fetch --force --tags origin
+      - run: *run-add-continuous-packages
+      - run: *run-update-apt
+      - run:
+          name: Install apt packages
+          command: apt-get install -y abigail-tools
+      - restore_cache: *restore-ccache
+      - run:
+          name: Check ABI against the latest release of this series
+          # a fixed work directory keeps the base release's paths, and so its ccache entries, stable
+          command: scripts/abi_check.sh --jobs 4 --work-dir /root/abi-check -- -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+      - run: *run-ccache-finish
+      - save_cache: *save-ccache
 
   amd64-resolute-minimal-build:
     docker:
@@ -835,11 +855,12 @@ jobs:
       - checkout
       - run: *run-add-continuous-packages
       - run: *run-update-apt
-      - run: *run-install-ccache
       - restore_cache: *restore-ccache
       - run:
           name: Build with AddressSanitizer (and LeakSanitizer)
-          command: mkdir -p build && cd build && cmake -DSANITIZE_ADDRESS=ON -Denable_testing=ON -Denable_llvm=OFF -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache .. && cmake --build . -- -j${SANITIZER_NUM_JOBS}
+          # An instrumented Python extension can't load into the uninstrumented interpreter, and
+          # libzenohc's Rust threads aren't instrumented, so neither binding is built here
+          command: mkdir -p build && cd build && cmake -DSANITIZE_ADDRESS=ON -Denable_testing=ON -Denable_llvm=OFF -Dbuild_python=OFF -Dbuild_zenoh=OFF -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache .. && cmake --build . -- -j${SANITIZER_NUM_JOBS}
       - run: *run-ccache-finish
       - save_cache: *save-ccache
       - run: &run-tests-sanitizers
@@ -875,7 +896,7 @@ jobs:
               -e CCACHE_DIR="/root/.ccache" \
               -e CCACHE_MAXSIZE="3G" \
               -e CCACHE_COMPILERCHECK="content" \
-              gobysoft/goby3-ubuntu-build-base:26.04.1 \
+              gobysoft/goby3-ubuntu-build-base:26.04.2 \
               sleep infinity
             # Fix git "dubious ownership" (host checkout owned by circleci, container runs as root)
             docker exec tsan-build git config --global --add safe.directory /root/goby3
@@ -887,7 +908,7 @@ jobs:
             true
       - run:
           name: Update apt packages in container
-          command: docker exec tsan-build bash -c "apt-get update && apt-get dist-upgrade -y && apt-get install -y ccache"
+          command: docker exec tsan-build bash -c "apt-get update && apt-get dist-upgrade -y"
       - run:
           name: Build with ThreadSanitizer
           # build_zenoh is explicit so that a missing Zenoh fails the job rather than dropping its tests;

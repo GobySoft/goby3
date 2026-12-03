@@ -36,6 +36,8 @@ namespace apps
 {
 namespace middleware
 {
+/// \brief Replace each directory with the .goby files in it, and check that every input exists (exits if not)
+void expand_log_input_files(google::protobuf::RepeatedPtrField<std::string>* input_file);
 
 class UnifiedLogTool : public goby::middleware::Application<protobuf::UnifiedLogToolConfig>
 {
@@ -79,65 +81,16 @@ class LogConvertToolConfigurator
         if (cfg.input_file_size() == 2)
         {
             std::filesystem::path potential_output_path(cfg.input_file(1));
-            if (potential_output_path.extension().string() != ".goby")
+            if (potential_output_path.extension().string() != ".goby" ||
+                (cfg.format() == protobuf::LogConvertToolConfig::GOBY &&
+                 !std::filesystem::exists(potential_output_path)))
             {
                 cfg.set_output_file(cfg.input_file(1));
                 cfg.mutable_input_file()->RemoveLast();
             }
         }
 
-        std::vector<std::string> input_files_or_dirs;
-        for (const auto& input_path_str : cfg.input_file())
-            input_files_or_dirs.push_back(input_path_str);
-        cfg.clear_input_file();
-
-        bool single_input_file = (input_files_or_dirs.size() == 1);
-
-        auto add_file = [&cfg, &single_input_file](std::filesystem::path input_path)
-        {
-            // ignore symlinks except for unitary case
-            if (std::filesystem::is_symlink(input_path))
-            {
-                if (single_input_file)
-                    cfg.add_input_file(input_path.string());
-                else
-                    std::cerr << "Ignoring symlink in batch mode: " << input_path << std::endl;
-            }
-            else if (std::filesystem::is_regular_file(input_path))
-            {
-                cfg.add_input_file(input_path.string());
-            }
-            else
-            {
-                std::cerr << "Ignoring non-regular file: " << input_path << std::endl;
-            }
-        };
-
-        // check validity and convert directories into files
-        for (const auto& input_path_str : input_files_or_dirs)
-        {
-            std::filesystem::path input_path(input_path_str);
-            if (!std::filesystem::exists(input_path))
-            {
-                std::cerr << "Input file or directory does not exist: " << input_path_str
-                          << std::endl;
-                exit(EXIT_FAILURE);
-            }
-
-            if (std::filesystem::is_directory(input_path))
-            {
-                single_input_file = false;
-                for (auto const& entry : std::filesystem::directory_iterator(input_path))
-                {
-                    if (entry.path().extension() == ".goby")
-                        add_file(entry.path());
-                }
-            }
-            else
-            {
-                add_file(input_path);
-            }
-        }
+        expand_log_input_files(cfg.mutable_input_file());
     }
 };
 
@@ -147,6 +100,37 @@ class LogConvertTool : public goby::middleware::Application<protobuf::LogConvert
   public:
     LogConvertTool();
     ~LogConvertTool() override {}
+
+  private:
+    void run() override { assert(false); }
+};
+
+class LogSummaryToolConfigurator
+    : public goby::middleware::ProtobufConfigurator<protobuf::LogSummaryToolConfig>
+{
+  public:
+    LogSummaryToolConfigurator(int argc, char* argv[])
+        : goby::middleware::ProtobufConfigurator<protobuf::LogSummaryToolConfig>(argc, argv)
+    {
+        auto& cfg = mutable_cfg();
+        if (!cfg.app().glog_config().has_tty_verbosity())
+            cfg.mutable_app()->mutable_glog_config()->set_tty_verbosity(
+                goby::util::protobuf::GLogConfig::WARN);
+
+        if (cfg.input_file_size() == 0)
+        {
+            std::cerr << "No input file specified: use --help for command syntax" << std::endl;
+            exit(EXIT_FAILURE);
+        }
+        expand_log_input_files(cfg.mutable_input_file());
+    }
+};
+
+class LogSummaryTool : public goby::middleware::Application<protobuf::LogSummaryToolConfig>
+{
+  public:
+    LogSummaryTool();
+    ~LogSummaryTool() override {}
 
   private:
     void run() override { assert(false); }

@@ -89,7 +89,7 @@ This shared library is then loaded at runtime by `goby_frontseat_interface` usin
 For example:
 
 ```
-export FRONTSEAT_DRIVER_LIBRARY=/home/toby/opensource/goby3/build/lib/libgoby_frontseat_basic_simulator.so.30
+export FRONTSEAT_DRIVER_LIBRARY=/home/toby/opensource/goby3/build/lib/libgoby_frontseat_basic_simulator.so.3.8
 goby_frontseat_interface goby_frontseat_interface.pb.cfg
 ```
 

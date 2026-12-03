@@ -49,9 +49,12 @@ class JSONPlugin : public LogPlugin
         return parse_message(log_entry);
     }
 
-    void register_read_hooks(const std::ifstream& in_log_file) override {}
+    using LogPlugin::register_read_hooks;
+    using LogPlugin::register_write_hooks;
 
-    void register_write_hooks(std::ofstream& out_log_file) override {}
+    void register_read_hooks(const std::ifstream& in_log_file, LogContext& ctx) override {}
+
+    void register_write_hooks(std::ofstream& out_log_file, LogContext& ctx) override {}
 
     std::shared_ptr<nlohmann::json> parse_message(LogEntry& log_entry)
     {

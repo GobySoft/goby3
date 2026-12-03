@@ -22,7 +22,11 @@ This function is useful for post-mission analysis of .goby log files written by 
 
 ### goby log convert
 
-Converts a .goby log file into useful formats: HDF5, JSON, etc. See the [goby_logger](doc504_goby_logger.md) page for more details.
+Converts a .goby log file into useful formats: HDF5, JSON, etc., or into a smaller .goby file (`--format GOBY`), optionally selecting entries with regexes and `goby_logger` style rules. It exits non-zero if any file fails to convert. See the [goby_logger](doc504_goby_logger.md) page for more details.
+
+### goby log summary
+
+Lists the entries, bytes, rate and time span of each scheme, group and type in .goby log files, largest first, reading only the entry headers (`--format JSON` for JSON). See the [goby_logger](doc504_goby_logger.md) page.
 
 ## goby launch
 

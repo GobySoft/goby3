@@ -24,6 +24,9 @@ message UnifiedLogToolConfig
         convert = 1 [(goby.ev).cfg = {
             short_help_msg: "Convert .goby log files to other formats",
         }];
+        summary = 2 [(goby.ev).cfg = {
+            short_help_msg: "Summarize .goby log files: entries, bytes and rate per group and type",
+        }];
     }
     optional Action action = 2 [
         default = help,
@@ -32,4 +35,23 @@ message UnifiedLogToolConfig
             cfg { position: { enable: true }, cli_short: "A", action: HIDDEN }
         }
     ];
+}
+
+message LogSummaryToolConfig
+{
+    optional goby.middleware.protobuf.AppConfig app = 1
+        [(goby.field) = { cfg { action: DEVELOPER } }];
+
+    repeated string input_file = 10 [(goby.field) = {
+        description: "goby_logger files (.goby) or directories of them, summarized together"
+        cfg { position: { max_count: 10000 enable: true }, cli_short: "i" }
+    }];
+
+    enum OutputFormat
+    {
+        TEXT = 1;
+        JSON = 2;
+    }
+    optional OutputFormat format = 20
+        [default = TEXT, (goby.field) = { description: "Output format" }];
 }

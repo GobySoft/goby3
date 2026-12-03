@@ -16,3 +16,12 @@ message Sample
     optional int32 a = 1 [(dccl.field) = {min: 0 max: 100}];
     optional google.protobuf.FileOptions unused = 2 [(dccl.field).omit = true];
 }
+
+message Other
+{
+    option (dccl.msg).id = 124;
+    option (dccl.msg).max_bytes = 32;
+    option (dccl.msg).codec_version = 4;
+
+    optional int32 b = 1 [(dccl.field) = {min: 0 max: 100}];
+}

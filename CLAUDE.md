@@ -23,6 +23,10 @@ Guidance for Claude when working in this repository.
 - One short bullet per change: what changed, and the option or command that controls it. Leave out implementation detail and rationale; the PR and docs carry those.
 - Link the issue or PR, e.g. `([#429](https://github.com/GobySoft/goby3/pull/429))`.
 
+## Versioning and ABI
+
+- The SONAME is `MAJOR.MINOR`, so patch releases must keep the ABI of their series; `scripts/abi_check.sh` checks this. A change that breaks it (including a new field in a compiled Protobuf message) needs the next minor version in `CMakeLists.txt` if the series has already been released.
+
 ## Dependencies
 
 - Do not add dependencies to the minimal build: the apt package list of the `amd64-resolute-minimal-build` job in `.circleci/config.yml` is the floor, and everything must compile with only those packages.
