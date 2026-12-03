@@ -77,6 +77,7 @@
 - Fixed `goby log convert --format HDF5 --hdf5_chunk_length N` crashing when a message type's entry count is an exact multiple of N.
 - Fixed `goby log convert --format JSON` stopping at the first Protobuf message missing required fields; such messages are now written with the fields they have. An entry that cannot be parsed is written as a line with `_error_` (that line was built but never written), and an entry holding several DCCL messages is written as one line per message instead of stopping the conversion. Conditions in `goby_logger` rules also read messages missing required fields.
 - Fixed `goby log convert` (and `goby zeromq subscribe` and `goby test`) looping forever, allocating memory, on a PROTOBUF message whose bytes do not parse; it is now reported as a message that could not be parsed. An empty PROTOBUF message is now decoded as one message with no fields set, rather than skipped.
+- Fixed the Zenoh portal being destroyed while a Zenoh thread could still be running one of its subscriber callbacks, with libzenohc versions whose undeclare does not wait for them.
 
 ## Version 3.7.0
 
