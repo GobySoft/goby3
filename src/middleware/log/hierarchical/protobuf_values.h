@@ -21,8 +21,8 @@
 // You should have received a copy of the GNU Lesser General Public License
 // along with Goby.  If not, see <http://www.gnu.org/licenses/>.
 
-#ifndef GOBY_MIDDLEWARE_LOG_COLUMNAR_PROTOBUF_VALUES_H
-#define GOBY_MIDDLEWARE_LOG_COLUMNAR_PROTOBUF_VALUES_H
+#ifndef GOBY_MIDDLEWARE_LOG_HIERARCHICAL_PROTOBUF_VALUES_H
+#define GOBY_MIDDLEWARE_LOG_HIERARCHICAL_PROTOBUF_VALUES_H
 
 #include <google/protobuf/descriptor.h>
 #include <google/protobuf/message.h>
@@ -35,7 +35,7 @@ namespace middleware
 {
 namespace log
 {
-namespace columnar
+namespace hierarchical
 {
 struct PBMeta
 {
@@ -73,7 +73,8 @@ template <typename T> void retrieve_single_present_value(T* val, PBMeta meta);
 template <typename T> void retrieve_repeated_value(T* val, int index, PBMeta meta);
 
 template <>
-inline void retrieve_default_value(std::int32_t* val, const google::protobuf::FieldDescriptor* field_desc)
+inline void retrieve_default_value(std::int32_t* val,
+                                   const google::protobuf::FieldDescriptor* field_desc)
 {
     if (field_desc->cpp_type() == google::protobuf::FieldDescriptor::CPPTYPE_INT32)
     {
@@ -117,7 +118,8 @@ template <> inline void retrieve_repeated_value(std::int32_t* val, int index, PB
 }
 
 template <>
-inline void retrieve_default_value(std::uint32_t* val, const google::protobuf::FieldDescriptor* field_desc)
+inline void retrieve_default_value(std::uint32_t* val,
+                                   const google::protobuf::FieldDescriptor* field_desc)
 {
     *val = field_desc->default_value_uint32();
 }
@@ -135,7 +137,8 @@ template <> inline void retrieve_repeated_value(std::uint32_t* val, int index, P
 }
 
 template <>
-inline void retrieve_default_value(std::int64_t* val, const google::protobuf::FieldDescriptor* field_desc)
+inline void retrieve_default_value(std::int64_t* val,
+                                   const google::protobuf::FieldDescriptor* field_desc)
 {
     *val = field_desc->default_value_int64();
 }
@@ -153,7 +156,8 @@ template <> inline void retrieve_repeated_value(std::int64_t* val, int index, PB
 }
 
 template <>
-inline void retrieve_default_value(std::uint64_t* val, const google::protobuf::FieldDescriptor* field_desc)
+inline void retrieve_default_value(std::uint64_t* val,
+                                   const google::protobuf::FieldDescriptor* field_desc)
 {
     *val = field_desc->default_value_uint64();
 }
@@ -208,7 +212,8 @@ template <> inline void retrieve_repeated_value(float* val, int index, PBMeta m)
 
 // used for bool
 template <>
-inline void retrieve_default_value(unsigned char* val, const google::protobuf::FieldDescriptor* field_desc)
+inline void retrieve_default_value(unsigned char* val,
+                                   const google::protobuf::FieldDescriptor* field_desc)
 {
     if (field_desc->cpp_type() == google::protobuf::FieldDescriptor::CPPTYPE_BOOL)
         *val = field_desc->default_value_bool();
@@ -229,7 +234,8 @@ template <> inline void retrieve_repeated_value(unsigned char* val, int index, P
 }
 
 template <>
-inline void retrieve_default_value(std::string* val, const google::protobuf::FieldDescriptor* field_desc)
+inline void retrieve_default_value(std::string* val,
+                                   const google::protobuf::FieldDescriptor* field_desc)
 {
     *val = field_desc->default_value_string();
 }
@@ -243,7 +249,7 @@ template <> inline void retrieve_repeated_value(std::string* val, int index, PBM
     *val = m.refl->GetRepeatedString(m.msg, m.field_desc, index);
 }
 
-} // namespace columnar
+} // namespace hierarchical
 } // namespace log
 } // namespace middleware
 } // namespace goby

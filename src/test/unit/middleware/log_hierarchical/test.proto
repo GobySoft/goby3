@@ -1,7 +1,7 @@
 syntax = "proto2";
 import "google/protobuf/descriptor.proto";
 
-package goby.test.middleware.log_columnar.protobuf;
+package goby.test.middleware.log_hierarchical.protobuf;
 
 enum Color
 {

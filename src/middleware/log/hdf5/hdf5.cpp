@@ -81,7 +81,7 @@ goby::middleware::hdf5::Writer::Writer(const std::string& output_file, bool writ
 }
 
 template <typename T>
-void goby::middleware::hdf5::Writer::write_field(const log::columnar::Column& column,
+void goby::middleware::hdf5::Writer::write_field(const log::hierarchical::Column& column,
                                                  const std::vector<T>& values,
                                                  const T& default_value)
 {
@@ -96,56 +96,56 @@ void goby::middleware::hdf5::Writer::write_field(const log::columnar::Column& co
         write_enum_attributes(group, column.field);
 }
 
-void goby::middleware::hdf5::Writer::write_column(const log::columnar::Column& column,
+void goby::middleware::hdf5::Writer::write_column(const log::hierarchical::Column& column,
                                                   const std::vector<std::int32_t>& values,
                                                   const std::int32_t& default_value)
 {
     write_field(column, values, default_value);
 }
 
-void goby::middleware::hdf5::Writer::write_column(const log::columnar::Column& column,
+void goby::middleware::hdf5::Writer::write_column(const log::hierarchical::Column& column,
                                                   const std::vector<std::int64_t>& values,
                                                   const std::int64_t& default_value)
 {
     write_field(column, values, default_value);
 }
 
-void goby::middleware::hdf5::Writer::write_column(const log::columnar::Column& column,
+void goby::middleware::hdf5::Writer::write_column(const log::hierarchical::Column& column,
                                                   const std::vector<std::uint32_t>& values,
                                                   const std::uint32_t& default_value)
 {
     write_field(column, values, default_value);
 }
 
-void goby::middleware::hdf5::Writer::write_column(const log::columnar::Column& column,
+void goby::middleware::hdf5::Writer::write_column(const log::hierarchical::Column& column,
                                                   const std::vector<std::uint64_t>& values,
                                                   const std::uint64_t& default_value)
 {
     write_field(column, values, default_value);
 }
 
-void goby::middleware::hdf5::Writer::write_column(const log::columnar::Column& column,
+void goby::middleware::hdf5::Writer::write_column(const log::hierarchical::Column& column,
                                                   const std::vector<float>& values,
                                                   const float& default_value)
 {
     write_field(column, values, default_value);
 }
 
-void goby::middleware::hdf5::Writer::write_column(const log::columnar::Column& column,
+void goby::middleware::hdf5::Writer::write_column(const log::hierarchical::Column& column,
                                                   const std::vector<double>& values,
                                                   const double& default_value)
 {
     write_field(column, values, default_value);
 }
 
-void goby::middleware::hdf5::Writer::write_column(const log::columnar::Column& column,
+void goby::middleware::hdf5::Writer::write_column(const log::hierarchical::Column& column,
                                                   const std::vector<unsigned char>& values,
                                                   const unsigned char& default_value)
 {
     write_field(column, values, default_value);
 }
 
-void goby::middleware::hdf5::Writer::write_column(const log::columnar::Column& column,
+void goby::middleware::hdf5::Writer::write_column(const log::hierarchical::Column& column,
                                                   const std::vector<std::string>& values,
                                                   const std::string& default_value)
 {

@@ -24,7 +24,7 @@
 #ifndef GOBY_MIDDLEWARE_LOG_HDF5_HDF5_PROTOBUF_VALUES_H
 #define GOBY_MIDDLEWARE_LOG_HDF5_HDF5_PROTOBUF_VALUES_H
 
-#include "goby/middleware/log/columnar/protobuf_values.h"
+#include "goby/middleware/log/hierarchical/protobuf_values.h"
 
 namespace goby
 {
@@ -32,12 +32,12 @@ namespace middleware
 {
 namespace hdf5
 {
-using log::columnar::PBMeta;
-using log::columnar::retrieve_default_value;
-using log::columnar::retrieve_empty_value;
-using log::columnar::retrieve_repeated_value;
-using log::columnar::retrieve_single_present_value;
-using log::columnar::retrieve_single_value;
+using log::hierarchical::PBMeta;
+using log::hierarchical::retrieve_default_value;
+using log::hierarchical::retrieve_empty_value;
+using log::hierarchical::retrieve_repeated_value;
+using log::hierarchical::retrieve_single_present_value;
+using log::hierarchical::retrieve_single_value;
 } // namespace hdf5
 } // namespace middleware
 } // namespace goby

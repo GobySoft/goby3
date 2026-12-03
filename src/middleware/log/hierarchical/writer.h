@@ -21,8 +21,8 @@
 // You should have received a copy of the GNU Lesser General Public License
 // along with Goby.  If not, see <http://www.gnu.org/licenses/>.
 
-#ifndef GOBY_MIDDLEWARE_LOG_COLUMNAR_WRITER_H
-#define GOBY_MIDDLEWARE_LOG_COLUMNAR_WRITER_H
+#ifndef GOBY_MIDDLEWARE_LOG_HIERARCHICAL_WRITER_H
+#define GOBY_MIDDLEWARE_LOG_HIERARCHICAL_WRITER_H
 
 #include <cstddef>       // for size_t
 #include <cstdint>       // for uint64_t
@@ -45,7 +45,7 @@ namespace middleware
 namespace log
 {
 /// \brief Turns logged Protobuf messages into the arrays ("columns") that array file formats such as HDF5 store: one per field of each group and type, with a row per message.
-namespace columnar
+namespace hierarchical
 {
 struct MessageShape;
 
@@ -239,7 +239,7 @@ class Writer
     std::unordered_map<const google::protobuf::Descriptor*, TypeInfo> type_info_;
 };
 
-} // namespace columnar
+} // namespace hierarchical
 } // namespace log
 } // namespace middleware
 } // namespace goby

@@ -37,8 +37,8 @@
 #include "protobuf_values.h"
 #include "writer.h"
 
-goby::middleware::log::columnar::MessageCollection&
-goby::middleware::log::columnar::Channel::add_message(goby::middleware::HDF5ProtobufEntry entry)
+goby::middleware::log::hierarchical::MessageCollection&
+goby::middleware::log::hierarchical::Channel::add_message(goby::middleware::HDF5ProtobufEntry entry)
 {
     const std::string& msg_name = entry.msg->GetDescriptor()->full_name();
     auto it = entries.find(msg_name);
@@ -53,16 +53,17 @@ goby::middleware::log::columnar::Channel::add_message(goby::middleware::HDF5Prot
     return it->second;
 }
 
-bool goby::middleware::log::columnar::is_descriptor_type(const google::protobuf::Descriptor* desc)
+bool goby::middleware::log::hierarchical::is_descriptor_type(
+    const google::protobuf::Descriptor* desc)
 {
     // compare by name as the user pool may hold its own copy of descriptor.proto
     return desc->file()->name() ==
            google::protobuf::FileDescriptorProto::descriptor()->file()->name();
 }
 
-goby::middleware::log::columnar::Writer::Writer(Backend& backend, bool include_descriptors,
-                                                std::size_t max_buffer_bytes,
-                                                std::size_t max_buffered_rows)
+goby::middleware::log::hierarchical::Writer::Writer(Backend& backend, bool include_descriptors,
+                                                    std::size_t max_buffer_bytes,
+                                                    std::size_t max_buffered_rows)
     : backend_(backend),
       include_descriptors_(include_descriptors),
       max_buffer_bytes_(max_buffer_bytes),
@@ -70,7 +71,8 @@ goby::middleware::log::columnar::Writer::Writer(Backend& backend, bool include_d
 {
 }
 
-void goby::middleware::log::columnar::Writer::add_entry(goby::middleware::HDF5ProtobufEntry entry)
+void goby::middleware::log::hierarchical::Writer::add_entry(
+    goby::middleware::HDF5ProtobufEntry entry)
 {
     if (final_write_)
         throw(goby::Exception("add_entry() called after final_write = true"));
@@ -100,7 +102,7 @@ void goby::middleware::log::columnar::Writer::add_entry(goby::middleware::HDF5Pr
         flush_largest_collections();
 }
 
-void goby::middleware::log::columnar::Writer::write(bool final_write)
+void goby::middleware::log::hierarchical::Writer::write(bool final_write)
 {
     if (final_write_)
         throw(goby::Exception("write() called after final_write = true"));
@@ -109,14 +111,14 @@ void goby::middleware::log::columnar::Writer::write(bool final_write)
     for (const auto& channel : channels_) write_channel(channel.second);
 }
 
-void goby::middleware::log::columnar::Writer::write_channel(const Channel& channel)
+void goby::middleware::log::hierarchical::Writer::write_channel(const Channel& channel)
 {
     glog.is_verbose() && glog << "Writing group: " << channel.group << std::endl;
 
     for (const auto& entry : channel.entries) write_message_collection(entry.second);
 }
 
-void goby::middleware::log::columnar::Writer::flush_collection(
+void goby::middleware::log::hierarchical::Writer::flush_collection(
     MessageCollection& message_collection)
 {
     write_message_collection(message_collection);
@@ -124,7 +126,7 @@ void goby::middleware::log::columnar::Writer::flush_collection(
     message_collection.clear();
 }
 
-void goby::middleware::log::columnar::Writer::flush_largest_collections()
+void goby::middleware::log::hierarchical::Writer::flush_largest_collections()
 {
     while (buffered_bytes_ > max_buffer_bytes_)
     {
@@ -190,8 +192,8 @@ std::size_t string_cell_bytes(std::size_t max_length)
 } // namespace
 
 // cached for the memory estimate, which tolerates missing an extension loaded later
-goby::middleware::log::columnar::Writer::TypeInfo&
-goby::middleware::log::columnar::Writer::type_info(const google::protobuf::Descriptor* desc)
+goby::middleware::log::hierarchical::Writer::TypeInfo&
+goby::middleware::log::hierarchical::Writer::type_info(const google::protobuf::Descriptor* desc)
 {
     auto it = type_info_.find(desc);
     if (it != type_info_.end())
@@ -218,7 +220,7 @@ goby::middleware::log::columnar::Writer::type_info(const google::protobuf::Descr
     return info;
 }
 
-bool goby::middleware::log::columnar::Writer::may_hold_descriptors(
+bool goby::middleware::log::hierarchical::Writer::may_hold_descriptors(
     const google::protobuf::Descriptor* desc)
 {
     TypeInfo& info = type_info(desc);
@@ -240,7 +242,7 @@ bool goby::middleware::log::columnar::Writer::may_hold_descriptors(
     return info.may_hold_descriptors == TypeInfo::Yes;
 }
 
-void goby::middleware::log::columnar::Writer::strip_descriptors(google::protobuf::Message& msg)
+void goby::middleware::log::hierarchical::Writer::strip_descriptors(google::protobuf::Message& msg)
 {
     if (!may_hold_descriptors(msg.GetDescriptor()))
         return;
@@ -282,8 +284,8 @@ void goby::middleware::log::columnar::Writer::strip_descriptors(google::protobuf
 }
 
 std::size_t
-goby::middleware::log::columnar::Writer::update_shape(const google::protobuf::Message& msg,
-                                                      MessageShape& shape, bool& shape_changed)
+goby::middleware::log::hierarchical::Writer::update_shape(const google::protobuf::Message& msg,
+                                                          MessageShape& shape, bool& shape_changed)
 {
     TypeInfo& info = type_info(msg.GetDescriptor());
     if (info.object_bytes == 0)
@@ -353,7 +355,7 @@ goby::middleware::log::columnar::Writer::update_shape(const google::protobuf::Me
     return bytes;
 }
 
-std::size_t goby::middleware::log::columnar::Writer::largest_column_row_bytes(
+std::size_t goby::middleware::log::hierarchical::Writer::largest_column_row_bytes(
     const google::protobuf::Descriptor* desc, const MessageShape* shape, int depth)
 {
     // guard against types that hold themselves
@@ -408,8 +410,8 @@ std::size_t goby::middleware::log::columnar::Writer::largest_column_row_bytes(
     return largest;
 }
 
-void goby::middleware::log::columnar::Writer::update_estimate(MessageCollection& message_collection,
-                                                              const google::protobuf::Message& msg)
+void goby::middleware::log::hierarchical::Writer::update_estimate(
+    MessageCollection& message_collection, const google::protobuf::Message& msg)
 {
     constexpr std::size_t entry_overhead_bytes =
         sizeof(HDF5ProtobufEntry) + 64 /* multimap node and shared_ptr control block */;
@@ -424,7 +426,7 @@ void goby::middleware::log::columnar::Writer::update_estimate(MessageCollection&
     buffered_bytes_ += message_collection.estimated_bytes() - before;
 }
 
-void goby::middleware::log::columnar::Writer::write_message_collection(
+void goby::middleware::log::hierarchical::Writer::write_message_collection(
     const MessageCollection& message_collection)
 {
     if (message_collection.entries.empty())
@@ -446,7 +448,7 @@ void goby::middleware::log::columnar::Writer::write_message_collection(
         write_field_selector(column, field_desc, messages);
 }
 
-void goby::middleware::log::columnar::Writer::write_rows(
+void goby::middleware::log::hierarchical::Writer::write_rows(
     const MessageCollection& message_collection)
 {
     std::vector<std::uint64_t> utime;
@@ -462,7 +464,7 @@ void goby::middleware::log::columnar::Writer::write_rows(
 }
 
 template <typename T>
-void goby::middleware::log::columnar::Writer::write_field(
+void goby::middleware::log::hierarchical::Writer::write_field(
     Column& column, const google::protobuf::FieldDescriptor* field_desc,
     const std::vector<const google::protobuf::Message*>& messages)
 {
@@ -520,7 +522,7 @@ void goby::middleware::log::columnar::Writer::write_field(
     }
 }
 
-void goby::middleware::log::columnar::Writer::write_embedded_message(
+void goby::middleware::log::hierarchical::Writer::write_embedded_message(
     Column& column, const google::protobuf::FieldDescriptor* field_desc,
     const std::vector<const google::protobuf::Message*>& messages)
 {
@@ -594,7 +596,7 @@ void goby::middleware::log::columnar::Writer::write_embedded_message(
     column.parents.pop_back();
 }
 
-void goby::middleware::log::columnar::Writer::write_field_selector(
+void goby::middleware::log::hierarchical::Writer::write_field_selector(
     Column& column, const google::protobuf::FieldDescriptor* field_desc,
     const std::vector<const google::protobuf::Message*>& messages)
 {

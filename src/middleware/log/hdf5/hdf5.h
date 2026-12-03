@@ -35,9 +35,9 @@
 #include <H5Cpp.h>
 #include <google/protobuf/descriptor.h> // for FieldDescriptor
 
-#include "goby/middleware/log/columnar/protobuf_values.h" // for retrieve_empty_value
-#include "goby/middleware/log/columnar/writer.h"          // for Writer, Backend
-#include "goby/util/debug_logger.h"                       // for glog
+#include "goby/middleware/log/hierarchical/protobuf_values.h" // for retrieve_empty_value
+#include "goby/middleware/log/hierarchical/writer.h"          // for Writer, Backend
+#include "goby/util/debug_logger.h"                           // for glog
 
 #include "hdf5_predicate.h" // for predicate
 
@@ -47,11 +47,11 @@ namespace middleware
 {
 namespace hdf5
 {
-using log::columnar::Channel;
-using log::columnar::FieldShape;
-using log::columnar::is_descriptor_type;
-using log::columnar::MessageCollection;
-using log::columnar::MessageShape;
+using log::hierarchical::Channel;
+using log::hierarchical::FieldShape;
+using log::hierarchical::is_descriptor_type;
+using log::hierarchical::MessageCollection;
+using log::hierarchical::MessageShape;
 
 // keeps track of HDF5 groups for us, and creates them as needed
 class GroupFactory
@@ -84,11 +84,11 @@ class GroupFactory
 };
 
 /// \brief Writes Protobuf messages to an HDF5 file: a group for each channel and message type, holding a dataset for each field
-class Writer : private log::columnar::Backend
+class Writer : private log::hierarchical::Backend
 {
   public:
     static constexpr std::size_t default_max_buffer_bytes{
-        log::columnar::Writer::default_max_buffer_bytes};
+        log::hierarchical::Writer::default_max_buffer_bytes};
 
     /// \param include_descriptors Write fields whose type is from google/protobuf/descriptor.proto (and entries of these types), which are otherwise left out
     /// \param max_buffer_bytes Write out the largest buffered message type when the estimated memory of all buffered messages exceeds this (0: no limit)
@@ -108,25 +108,31 @@ class Writer : private log::columnar::Backend
     void write_rows(const MessageCollection& collection, const std::vector<std::uint64_t>& utime,
                     const std::vector<int>& scheme) override;
 
-    void write_column(const log::columnar::Column& column, const std::vector<std::int32_t>& values,
+    void write_column(const log::hierarchical::Column& column,
+                      const std::vector<std::int32_t>& values,
                       const std::int32_t& default_value) override;
-    void write_column(const log::columnar::Column& column, const std::vector<std::int64_t>& values,
+    void write_column(const log::hierarchical::Column& column,
+                      const std::vector<std::int64_t>& values,
                       const std::int64_t& default_value) override;
-    void write_column(const log::columnar::Column& column, const std::vector<std::uint32_t>& values,
+    void write_column(const log::hierarchical::Column& column,
+                      const std::vector<std::uint32_t>& values,
                       const std::uint32_t& default_value) override;
-    void write_column(const log::columnar::Column& column, const std::vector<std::uint64_t>& values,
+    void write_column(const log::hierarchical::Column& column,
+                      const std::vector<std::uint64_t>& values,
                       const std::uint64_t& default_value) override;
-    void write_column(const log::columnar::Column& column, const std::vector<float>& values,
+    void write_column(const log::hierarchical::Column& column, const std::vector<float>& values,
                       const float& default_value) override;
-    void write_column(const log::columnar::Column& column, const std::vector<double>& values,
+    void write_column(const log::hierarchical::Column& column, const std::vector<double>& values,
                       const double& default_value) override;
-    void write_column(const log::columnar::Column& column, const std::vector<unsigned char>& values,
+    void write_column(const log::hierarchical::Column& column,
+                      const std::vector<unsigned char>& values,
                       const unsigned char& default_value) override;
-    void write_column(const log::columnar::Column& column, const std::vector<std::string>& values,
+    void write_column(const log::hierarchical::Column& column,
+                      const std::vector<std::string>& values,
                       const std::string& default_value) override;
 
     template <typename T>
-    void write_field(const log::columnar::Column& column, const std::vector<T>& values,
+    void write_field(const log::hierarchical::Column& column, const std::vector<T>& values,
                      const T& default_value);
 
     void write_enum_attributes(const std::string& group,
@@ -136,7 +142,7 @@ class Writer : private log::columnar::Backend
     void write_vector(const std::string& group, const std::string dataset_name,
                       const std::vector<T>& data, const std::vector<hsize_t>& hs,
                       const T& default_value,
-                      T empty_value = log::columnar::retrieve_empty_value<T>());
+                      T empty_value = log::hierarchical::retrieve_empty_value<T>());
 
     void write_vector(const std::string& group, const std::string& dataset_name,
                       const std::vector<std::string>& data, const std::vector<hsize_t>& hs,
@@ -184,7 +190,7 @@ class Writer : private log::columnar::Backend
     hsize_t chunk_length_;
     bool use_compression_;
     int compression_level_;
-    log::columnar::Writer columns_;
+    log::hierarchical::Writer columns_;
 };
 
 template <typename T>

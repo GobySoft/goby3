@@ -21,7 +21,7 @@
 // You should have received a copy of the GNU General Public License
 // along with Goby.  If not, see <http://www.gnu.org/licenses/>.
 
-// Tests goby::middleware::log::columnar::Writer with a backend that records what it is given:
+// Tests goby::middleware::log::hierarchical::Writer with a backend that records what it is given:
 //  - the rows, dimensions and padding of the columns of nested and repeated fields
 //  - writing collections in parts (to bound memory) gives the same columns as writing them at once
 //  - Protobuf descriptor fields and entries are left out unless include_descriptors is set
@@ -36,12 +36,12 @@
 #include <google/protobuf/descriptor.pb.h>
 
 #include "goby/exception.h"
-#include "goby/middleware/log/columnar/protobuf_values.h"
-#include "goby/middleware/log/columnar/writer.h"
+#include "goby/middleware/log/hierarchical/protobuf_values.h"
+#include "goby/middleware/log/hierarchical/writer.h"
 #include "goby/time/types.h"
 #include "goby/util/debug_logger.h"
 
-#include "goby/test/unit/middleware/log_columnar/test.pb.h"
+#include "goby/test/unit/middleware/log_hierarchical/test.pb.h"
 
 #define CHECK(x)                                                                            \
     do {                                                                                    \
@@ -52,8 +52,8 @@
         }                                                                                   \
     } while (0)
 
-namespace tpb = goby::test::middleware::log_columnar::protobuf;
-namespace columnar = goby::middleware::log::columnar;
+namespace tpb = goby::test::middleware::log_hierarchical::protobuf;
+namespace hierarchical = goby::middleware::log::hierarchical;
 using goby::middleware::HDF5ProtobufEntry;
 
 const std::string outer_path = "/chan/" + tpb::Outer::descriptor()->full_name();
@@ -69,7 +69,7 @@ std::string str(const std::string& value) { return value; }
 // Keeps every column as text, one entry per row. Each row holds the cells of its inner
 // dimensions in row-major order, re-padded as those dimensions grow from one write to the next,
 // so that what is recorded doesn't depend on how the rows were split between writes.
-class Recorder : public columnar::Backend
+class Recorder : public hierarchical::Backend
 {
   public:
     struct Table
@@ -94,7 +94,7 @@ class Recorder : public columnar::Backend
     std::map<std::string, std::vector<int>> scheme;
     int row_writes{0};
 
-    void write_rows(const columnar::MessageCollection& collection,
+    void write_rows(const hierarchical::MessageCollection& collection,
                     const std::vector<std::uint64_t>& t, const std::vector<int>& s) override
     {
         CHECK(t.size() == s.size());
@@ -106,11 +106,11 @@ class Recorder : public columnar::Backend
         ++row_writes;
     }
 
-#define WRITE_COLUMN(T)                                                             \
-    void write_column(const columnar::Column& column, const std::vector<T>& values, \
-                      const T& default_value) override                              \
-    {                                                                               \
-        record(column, values, default_value);                                      \
+#define WRITE_COLUMN(T)                                                                 \
+    void write_column(const hierarchical::Column& column, const std::vector<T>& values, \
+                      const T& default_value) override                                  \
+    {                                                                                   \
+        record(column, values, default_value);                                          \
     }
     WRITE_COLUMN(std::int32_t)
     WRITE_COLUMN(std::int64_t)
@@ -154,7 +154,7 @@ class Recorder : public columnar::Backend
     }
 
     template <typename T>
-    void record(const columnar::Column& column, const std::vector<T>& values,
+    void record(const hierarchical::Column& column, const std::vector<T>& values,
                 const T& default_value)
     {
         std::string path = column.collection.group;
@@ -168,7 +168,7 @@ class Recorder : public columnar::Backend
 
         Table& table = tables[path];
         table.default_value = str(default_value);
-        table.empty_value = str(columnar::retrieve_empty_value<T>());
+        table.empty_value = str(hierarchical::retrieve_empty_value<T>());
         table.parents = column.parents.size();
         if (table.inner_dims.empty())
             table.inner_dims.assign(inner.size(), 0);
@@ -246,8 +246,8 @@ struct WriterOptions
 template <typename AddEntries> Recorder record(const WriterOptions& o, AddEntries add_entries)
 {
     Recorder recorder;
-    columnar::Writer writer(recorder, o.include_descriptors, o.max_buffer_bytes,
-                            o.max_buffered_rows);
+    hierarchical::Writer writer(recorder, o.include_descriptors, o.max_buffer_bytes,
+                                o.max_buffered_rows);
     add_entries(writer);
     writer.write();
     CHECK(writer.final_write());
@@ -258,7 +258,7 @@ void test_columns()
 {
     // added out of time order: rows are sorted by time
     auto r = record({},
-                    [](columnar::Writer& w)
+                    [](hierarchical::Writer& w)
                     {
                         for (int i : {2, 0, 3, 1})
                             w.add_entry(make_entry("/chan/", i, make_outer(i)));
@@ -274,7 +274,7 @@ void test_columns()
 
     // a scalar: one cell per row, with the empty value where the field is unset
     const auto& n = r.tables.at(outer_path + "/n");
-    const std::string empty_int32 = str(columnar::retrieve_empty_value<std::int32_t>());
+    const std::string empty_int32 = str(hierarchical::retrieve_empty_value<std::int32_t>());
     CHECK(n.inner_dims.empty());
     CHECK(n.parents == 0);
     CHECK(n.default_value == "7");
@@ -322,7 +322,7 @@ void test_columns()
 void test_written_in_parts()
 {
     const int entries = 50;
-    auto add = [&](columnar::Writer& w)
+    auto add = [&](hierarchical::Writer& w)
     {
         for (int i = 0; i < entries; ++i)
         {
@@ -366,7 +366,7 @@ void test_written_in_parts()
 
     // an exact multiple leaves the collection empty, which the final write must skip
     auto exact = record({false, 0, 5},
-                        [&](columnar::Writer& w)
+                        [&](hierarchical::Writer& w)
                         {
                             for (int i = 0; i < 10; ++i)
                                 w.add_entry(make_entry("chan", i, make_outer(i)));
@@ -377,7 +377,7 @@ void test_written_in_parts()
 
 void test_descriptors()
 {
-    auto add = [&](columnar::Writer& w)
+    auto add = [&](hierarchical::Writer& w)
     {
         for (int i = 0; i < 5; ++i)
             w.add_entry(make_entry("chan", i, make_outer_with_descriptors(i)));
@@ -420,7 +420,7 @@ void test_descriptors()
 void test_final_write()
 {
     Recorder recorder;
-    columnar::Writer writer(recorder);
+    hierarchical::Writer writer(recorder);
     writer.add_entry(make_entry("chan", 0, make_outer(0)));
     CHECK(!writer.final_write());
     writer.write();
