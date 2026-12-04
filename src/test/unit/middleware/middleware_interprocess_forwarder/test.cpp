@@ -469,7 +469,15 @@ int main(int /*argc*/, char* argv[])
         t5->join();
 #endif
         if (wstatus != 0)
+        {
+            if (WIFSIGNALED(wstatus))
+                std::cerr << "subscriber process killed by signal " << WTERMSIG(wstatus)
+                          << std::endl;
+            else
+                std::cerr << "subscriber process exited with status " << WEXITSTATUS(wstatus)
+                          << " (see /tmp/goby_test_middleware3_subscriber)" << std::endl;
             exit(EXIT_FAILURE);
+        }
     }
 
     glog.is(VERBOSE) && glog << (is_subscriber ? "subscriber" : "publisher") << ": all tests passed"
