@@ -1,6 +1,10 @@
 add_definitions(-DGOBY_LIAISON_COMPILED_DOCROOT="${goby_SHARE_DIR}/goby/liaison")
 add_definitions(-DGOBY_LIAISON_INSTALLED_DOCROOT="${CMAKE_INSTALL_PREFIX}/share/goby/liaison")
 
+protobuf_generate_cpp_dccl(PROTO_SRCS PROTO_HDRS
+  map_view.proto
+  )
+
 add_library(goby_liaison_core SHARED
   liaison_home.cpp  
   liaison_wt_thread.cpp
@@ -13,6 +17,8 @@ add_library(goby_liaison_core SHARED
   liaison_map_store.cpp
   liaison_map_source.cpp
   liaison_map_subscriber.cpp
+  liaison_map_view.cpp
+  ${PROTO_SRCS} ${PROTO_HDRS}
 )
 
 target_link_libraries(goby_liaison_core

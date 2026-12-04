@@ -258,7 +258,15 @@ div.map-depth-units { background: rgba(255, 255, 255, 0.8); padding: 0 5px; font
 div.map-cursor { background: rgba(255, 255, 255, 0.8); padding: 0 5px; font-size: 11px; color: #333; font-variant-numeric: tabular-nums; }
 div.map-feature-label { background: none; border: none; box-shadow: none; padding: 0 0 0 4px; font-size: 11px; color: #4a5560; text-shadow: 0 0 2px #fff, 0 0 2px #fff, 0 0 2px #fff; }
 div.map-feature-label::before { display: none; }
-div.map-enc, div.map-trail-group { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
+div.map-enc, div.map-trail-group, div.map-profile-group { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
+span.map-profile-status { color: #666; }
+span.map-profile-note { display: block; min-height: 1.3em; margin-top: 6px; color: #b7322c; }
+table.map-vehicle-styles { border-collapse: collapse; }
+table.map-vehicle-styles th, table.map-vehicle-styles td { padding: 3px 8px; text-align: center; }
+table.map-vehicle-styles td:first-child, table.map-vehicle-styles th:first-child { text-align: left; }
+table.map-vehicle-styles input[type=color] { width: 36px; height: 22px; padding: 0; border: 1px solid #aaa; }
+div.map-auto-thresholds { margin-top: 10px; }
+div.map-auto-thresholds input { width: 5em; margin: 0 4px; }
 span.map-enc-status { color: #666; }
 div.map-enc-sounding span
 {

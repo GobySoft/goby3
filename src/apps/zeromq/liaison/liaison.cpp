@@ -71,6 +71,7 @@
 #include "liaison_commander.h"      // for CommanderExternalData
 #include "liaison_map_store.h"      // for MapStore
 #include "liaison_map_subscriber.h" // for MapSubscriber
+#include "liaison_map_view.h"       // for MapProfiles
 #include "liaison_wt_thread.h"      // for Liaiso...
 
 namespace Wt
@@ -116,6 +117,7 @@ class Liaison : public goby::zeromq::MultiThreadApplication<protobuf::LiaisonCon
     Wt::WServer wt_server_;
     std::shared_ptr<MapStore> map_store_;
     std::shared_ptr<MapOutbox> map_outbox_;
+    std::shared_ptr<MapProfiles> map_profiles_;
     std::unique_ptr<MapSubscriber> map_subscriber_;
     std::unique_ptr<CommanderExternalData> commander_external_data_;
     std::atomic<bool> terminating_{false};
@@ -203,6 +205,16 @@ goby::apps::zeromq::Liaison::Liaison()
         map_store_ = std::make_shared<MapStore>(cfg().pb_map_config());
         map_outbox_ = std::make_shared<MapOutbox>();
         map_subscriber_ = std::make_unique<MapSubscriber>(cfg(), map_store_, map_outbox_);
+        try
+        {
+            map_profiles_ = std::make_shared<MapProfiles>(MapProfiles::default_file());
+        }
+        catch (const std::exception& e)
+        {
+            glog.is_warn() && glog << "Liaison Map: profiles are disabled, as "
+                                   << MapProfiles::default_file()
+                                   << " could not be opened: " << e.what() << std::endl;
+        }
     }
 
     try
@@ -251,8 +263,10 @@ goby::apps::zeromq::Liaison::Liaison()
 
         wt_server_.addEntryPoint(
             Wt::EntryPointType::Application,
-            [this](const Wt::WEnvironment& env) -> std::unique_ptr<Wt::WApplication> {
-                return std::make_unique<LiaisonWtThread>(env, this->cfg(), map_store_, map_outbox_);
+            [this](const Wt::WEnvironment& env) -> std::unique_ptr<Wt::WApplication>
+            {
+                return std::make_unique<LiaisonWtThread>(env, this->cfg(), map_store_, map_outbox_,
+                                                         map_profiles_);
             });
 
         if (!wt_server_.start())
