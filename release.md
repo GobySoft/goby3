@@ -2,6 +2,10 @@
 
 ## Version 3.8.2
 
+### Middleware
+
+- `goby_playback --shift_time` moves the times within the PROTOBUF and DCCL messages it publishes by the time from the start of the log to the start of playback, so that a log plays back as if it were recorded now. Times are the fields `goby log convert` writes as times (a unit of time and the CF standard name `time`, or a message's `time_field`), with `cf_variable` and `cf_message` for messages without those options. `group_map` publishes a recorded group on another group ([#543](https://github.com/GobySoft/goby3/pull/543)).
+
 ### Bugs
 
 - Fixed pAcommsHandler's `MOVE_LISTEN_DRIVER_TO_PRIMARY` never restarting the old primary driver after an `ACOMMS_DRIVER_RESET` (or driver failure), so the swapped-out modem stopped listening and a second swap could not bring it back ([#536](https://github.com/GobySoft/goby3/pull/536)).

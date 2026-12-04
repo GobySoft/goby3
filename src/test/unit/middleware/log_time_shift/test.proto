@@ -1,0 +1,39 @@
+syntax = "proto2";
+import "dccl/option_extensions.proto";
+import "goby/protobuf/option_extensions.proto";
+
+package goby.test.middleware.log_time_shift.protobuf;
+
+message Fix
+{
+    optional uint64 time = 1 [
+        (dccl.field).udunits = "microsecond",
+        (goby.field).cf.standard_name = "time"
+    ];
+    optional double timeout = 2 [(dccl.field).udunits = "s"];
+}
+
+message Report
+{
+    option (goby.msg).cf = {
+        time_field: "sent"
+    };
+
+    optional double time = 1
+        [(dccl.field).udunits = "s", (goby.field).cf.standard_name = "time"];
+    // a time because it is the message's time_field
+    optional double sent = 2 [(dccl.field).udunits = "s"];
+    // a duration
+    optional double period = 3 [(dccl.field).udunits = "s"];
+    optional Fix fix = 4;
+    repeated Fix past = 5;
+    repeated int64 pings = 6 [
+        (dccl.field).udunits = "ms",
+        (goby.field).cf.standard_name = "time"
+    ];
+    optional double never_set = 7
+        [(dccl.field).udunits = "s", (goby.field).cf.standard_name = "time"];
+    // a time only when the configuration says so
+    optional uint64 legacy_time = 8;
+    optional string name = 9;
+}
