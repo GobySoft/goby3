@@ -4,7 +4,7 @@
 
 ### Liaison
 
-- The Map tab's Vehicles dialog shows or hides each vehicle and sets its trail, colour and symbol. Each browser keeps its view (layers, height, Follow, Trail, Show age and Show depth, and the vehicles' styles) across a reload, and Save profile saves it by name for any browser to choose under Profile ([#513](https://github.com/GobySoft/goby3/issues/513)).
+- The Map tab's Vehicles dialog shows or hides each vehicle and sets its trail, colour and symbol. Each browser keeps its view (layers, height, Follow, Trail, Show age and Show depth, and the vehicles' styles) across a reload, and Save profile saves it by name for any browser to choose under Profile ([#541](https://github.com/GobySoft/goby3/pull/541)).
 
 ### Bugs
 
