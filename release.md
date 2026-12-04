@@ -4,7 +4,7 @@
 
 ### Middleware
 
-- `goby_playback --shift_time` moves the times within the PROTOBUF and DCCL messages it publishes by the time from the start of the log to the start of playback, so that a log plays back as if it were recorded now. Times are the fields `goby log convert` writes as times (a unit of time and the CF standard name `time`, or a message's `time_field`), with `cf_variable` and `cf_message` for messages without those options. `group_map` publishes a recorded group on another group (PRNUM).
+- `goby_playback --shift_time` moves the times within the PROTOBUF and DCCL messages it publishes by the time from the start of the log to the start of playback, so that a log plays back as if it were recorded now. Times are the fields `goby log convert` writes as times (a unit of time and the CF standard name `time`, or a message's `time_field`), with `cf_variable` and `cf_message` for messages without those options. `group_map` publishes a recorded group on another group ([#543](https://github.com/GobySoft/goby3/pull/543)).
 
 ### Bugs
 
