@@ -206,9 +206,9 @@ The list below the map shows each vehicle's heading, speed, depth, latitude and 
 
 `goby_liaison` keeps the positions it receives from when it starts, each track point for `history_seconds`, so a page opened later shows the tracks from before it and every browser shows the same vehicles and tracks. Clear tracks clears this browser's view only; reloading the page shows the kept tracks again.
 
-Vehicles opens a dialog listing each vehicle, to show or hide it (with its track, ellipse and the features it owns), turn its trail off, or change its colour or symbol. Reset returns a vehicle to its configured style.
+Vehicles opens a dialog listing each vehicle, to show or hide it (with its track, ellipse and the features it owns), turn its trail off, or change its colour or symbol. Age and Depth choose whether its label shows the age and whether it has a depth gauge: On, Off, or Auto, which follows Show age and Show depth and also turns each on, until the page is reloaded, once the vehicle has gone 10 s without a position or dived below 1 m (both set at the foot of the dialog). Reset returns a vehicle to its configured style.
 
-Each browser keeps its own view, so a reload restores it: the layers, the map's height, Follow, Trail, Show age, Show depth and the vehicles' styles. Save profile saves this view, with the map's centre and zoom, under a name, and any browser can then choose it under Profile (choosing it again re-applies it). Default returns to the configuration. Profiles are kept in `$HOME/.goby/liaison/map_profiles.db`, shared by every `goby_liaison` run by that user on the machine.
+Each browser keeps its own view, so a reload restores it: the layers, the map's height, Follow, Trail, Show age, Show depth, the vehicles' styles and the Auto thresholds. Save profile saves this view, with the map's centre and zoom, under a name, and any browser can then choose it under Profile (choosing it again re-applies it). Default returns to the configuration. Profiles are kept in `$HOME/.goby/liaison/map_profiles.db`, shared by every `goby_liaison` run by that user on the machine.
 
 Drag the bar under the map to change its height, which the browser remembers. Expand fits the map to the window below the controls (Restore returns it to the dragged height), and Full screen fills the screen with the map and its controls (Esc leaves).
 

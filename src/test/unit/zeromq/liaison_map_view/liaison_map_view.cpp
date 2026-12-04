@@ -60,6 +60,12 @@ MapView survey_view()
     ferry->set_colour("#ff0000");
     ferry->set_symbol(ProtobufMapConfig::Style::SHIP);
     ferry->set_trail(false);
+    ferry->set_age(MapView::ON);
+    auto* auv = view.add_vehicle();
+    auv->set_name("auv0");
+    auv->set_depth(MapView::OFF);
+    view.set_age_auto_seconds(30);
+    view.set_depth_auto_meters(2.5);
     return view;
 }
 
@@ -82,6 +88,7 @@ BOOST_AUTO_TEST_CASE(json_round_trip)
     const auto json = view_to_json(view);
     BOOST_CHECK(json.find("\"base_layer\"") != std::string::npos);
     BOOST_CHECK(json.find("\"SHIP\"") != std::string::npos);
+    BOOST_CHECK(json.find("\"age\":\"ON\"") != std::string::npos);
 
     auto parsed = view_from_json(json);
     BOOST_REQUIRE(parsed);
@@ -131,6 +138,9 @@ BOOST_AUTO_TEST_CASE(configured)
     BOOST_CHECK_EQUAL(view.map_height(), cfg.map_height());
     BOOST_CHECK(view.map_expanded());
     BOOST_CHECK(view.has_follow() && view.follow().empty());
+    // Auto: the age after 10 s without a position, the depth below 1 m
+    BOOST_CHECK_EQUAL(view.age_auto_seconds(), 10);
+    BOOST_CHECK_EQUAL(view.depth_auto_meters(), 1);
     // the browser's configured layers apply
     BOOST_CHECK(!view.has_base_layer());
     BOOST_CHECK_EQUAL(view.overlay_size(), 0);

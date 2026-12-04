@@ -265,6 +265,8 @@ table.map-vehicle-styles { border-collapse: collapse; }
 table.map-vehicle-styles th, table.map-vehicle-styles td { padding: 3px 8px; text-align: center; }
 table.map-vehicle-styles td:first-child, table.map-vehicle-styles th:first-child { text-align: left; }
 table.map-vehicle-styles input[type=color] { width: 36px; height: 22px; padding: 0; border: 1px solid #aaa; }
+div.map-auto-thresholds { margin-top: 10px; }
+div.map-auto-thresholds input { width: 5em; margin: 0 4px; }
 span.map-enc-status { color: #666; }
 div.map-enc-sounding span
 {

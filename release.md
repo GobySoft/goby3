@@ -4,7 +4,7 @@
 
 ### Liaison
 
-- The Map tab's Vehicles dialog shows or hides each vehicle and sets its trail, colour and symbol. Each browser keeps its view (layers, height, Follow, Trail, Show age and Show depth, and the vehicles' styles) across a reload, and Save profile saves it by name for any browser to choose under Profile ([#541](https://github.com/GobySoft/goby3/pull/541)).
+- The Map tab's Vehicles dialog shows or hides each vehicle and sets its trail, colour and symbol, and whether its label shows its age and it has a depth gauge (On, Off or Auto). Auto, the default, also shows the age once a vehicle goes 10 s without a position and the gauge once it dives below 1 m; both thresholds are set in the dialog. Each browser keeps its view (layers, height, Follow, Trail, Show age and Show depth, and the vehicles' styles and thresholds) across a reload, and Save profile saves it by name for any browser to choose under Profile ([#541](https://github.com/GobySoft/goby3/pull/541)).
 
 ### Bugs
 

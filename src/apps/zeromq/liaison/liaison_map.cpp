@@ -47,6 +47,7 @@
 #include <Wt/WComboBox.h>        // for WComboBox
 #include <Wt/WContainerWidget.h> // for WContainerWidget
 #include <Wt/WDialog.h>          // for WDialog
+#include <Wt/WDoubleSpinBox.h>   // for WDoubleSpinBox
 #include <Wt/WFileResource.h>    // for WFileResource
 #include <Wt/WFileUpload.h>      // for WFileUpload
 #include <Wt/WLength.h>          // for WLength
@@ -1075,9 +1076,8 @@ void goby::apps::zeromq::LiaisonMap::update_vehicle_ui(const std::string& name, 
         if (vehicle.fix_changed)
             vehicle.marker->move(Wt::WLeafletMap::Coordinate(fix.lat, fix.lon));
         vehicle.arrow->setText(symbol_svg(vehicle.symbol, fix.heading, vehicle.colour));
-        if (has_depth_gauge(fix))
+        if (!std::isnan(fix.depth))
             vehicle.depth_gauge->setText(depth_gauge_svg(fix.depth));
-        vehicle.depth_gauge->setHidden(!show_depth_ || !has_depth_gauge(fix));
         vehicle.marker_widget->toggleStyleClass("stale", stale);
         vehicle.row->setStyleClass(row_style(name, vehicle));
 
@@ -1112,14 +1112,54 @@ void goby::apps::zeromq::LiaisonMap::update_vehicle_ui(const std::string& name, 
         vehicle.fix_changed = false;
     }
     vehicle.cells[Vehicle::COLUMN_AGE]->setText(format_age(age));
+
+    if (vehicle.age_mode == protobuf::MapView::AUTO &&
+        age > std::chrono::duration<double>(age_auto_seconds_))
+        vehicle.age_latched = true;
+    if (vehicle.depth_mode == protobuf::MapView::AUTO && vehicle.fix.depth > depth_auto_meters_)
+        vehicle.depth_latched = true;
     vehicle.label->setText(Wt::WString::fromUTF8(label_text(name, vehicle, age)));
+    vehicle.depth_gauge->setHidden(!depth_shown(vehicle));
 }
 
 std::string
 goby::apps::zeromq::LiaisonMap::label_text(const std::string& name, const Vehicle& vehicle,
                                            std::chrono::steady_clock::duration age) const
 {
-    return (show_age_ || vehicle.stale) ? name + " \u00b7 " + format_age(age) : name;
+    return age_shown(vehicle) ? name + " \u00b7 " + format_age(age) : name;
+}
+
+bool goby::apps::zeromq::LiaisonMap::age_shown(const Vehicle& vehicle) const
+{
+    switch (vehicle.age_mode)
+    {
+        case protobuf::MapView::ON: return true;
+        case protobuf::MapView::OFF: return false;
+        case protobuf::MapView::AUTO: break;
+    }
+    return show_age_ || vehicle.stale || vehicle.age_latched;
+}
+
+bool goby::apps::zeromq::LiaisonMap::depth_shown(const Vehicle& vehicle) const
+{
+    if (std::isnan(vehicle.fix.depth))
+        return false;
+    switch (vehicle.depth_mode)
+    {
+        case protobuf::MapView::ON: return true;
+        case protobuf::MapView::OFF: return false;
+        case protobuf::MapView::AUTO: break;
+    }
+    return (show_depth_ && has_depth_gauge(vehicle.fix)) || vehicle.depth_latched;
+}
+
+void goby::apps::zeromq::LiaisonMap::show_age_and_depth(const std::string& name, Vehicle& vehicle)
+{
+    if (!vehicle.label)
+        return;
+    vehicle.label->setText(Wt::WString::fromUTF8(
+        label_text(name, vehicle, std::chrono::steady_clock::now() - vehicle.received)));
+    vehicle.depth_gauge->setHidden(!depth_shown(vehicle));
 }
 
 std::string goby::apps::zeromq::LiaisonMap::row_style(const std::string& name,
@@ -1325,10 +1365,15 @@ void goby::apps::zeromq::LiaisonMap::apply_style(Vehicle& vehicle)
     }
 
     bool trail = true;
+    auto age_mode = protobuf::MapView::AUTO, depth_mode = protobuf::MapView::AUTO;
     auto override = vehicle_overrides_.find(fix.name);
     if (override != vehicle_overrides_.end())
     {
         const auto& o = override->second;
+        if (o.has_age())
+            age_mode = o.age();
+        if (o.has_depth())
+            depth_mode = o.depth();
         if (o.has_colour())
             colour = safe_colour(o.colour(), colour);
         if (o.has_symbol())
@@ -1344,6 +1389,15 @@ void goby::apps::zeromq::LiaisonMap::apply_style(Vehicle& vehicle)
         vehicle.style_changed = true;
     if (hidden != vehicle.hidden)
         redraw_features_ = true;
+    if (age_mode != vehicle.age_mode || depth_mode != vehicle.depth_mode)
+        vehicle.style_changed = true;
+    // Auto starts afresh whenever the mode is set
+    if (age_mode != vehicle.age_mode)
+        vehicle.age_latched = false;
+    if (depth_mode != vehicle.depth_mode)
+        vehicle.depth_latched = false;
+    vehicle.age_mode = age_mode;
+    vehicle.depth_mode = depth_mode;
     vehicle.colour = colour;
     vehicle.symbol = symbol;
     vehicle.hidden = hidden;
@@ -1356,6 +1410,7 @@ std::string goby::apps::zeromq::LiaisonMap::show_style(const std::string& name, 
     vehicle.marker_widget->setHidden(vehicle.hidden);
     vehicle.row->setHidden(vehicle.hidden);
     vehicle.arrow->setText(symbol_svg(vehicle.symbol, vehicle.fix.heading, vehicle.colour));
+    show_age_and_depth(name, vehicle);
     return "m.gobyVehicleView(" + Wt::WWebWidget::jsStringLiteral(name) + "," +
            Wt::WWebWidget::jsStringLiteral(vehicle.colour) + "," +
            (vehicle.hidden ? "false" : "true") + "," + (vehicle.trail_shown ? "true" : "false") +
@@ -1498,24 +1553,14 @@ void goby::apps::zeromq::LiaisonMap::set_trail(int step)
 void goby::apps::zeromq::LiaisonMap::set_show_age(bool show)
 {
     show_age_ = show;
-    const auto now = std::chrono::steady_clock::now();
-    for (auto& [name, vehicle] : vehicles_)
-    {
-        if (vehicle.label)
-            vehicle.label->setText(
-                Wt::WString::fromUTF8(label_text(name, vehicle, now - vehicle.received)));
-    }
+    for (auto& [name, vehicle] : vehicles_) show_age_and_depth(name, vehicle);
     store_session_view();
 }
 
 void goby::apps::zeromq::LiaisonMap::set_show_depth(bool show)
 {
     show_depth_ = show;
-    for (auto& [name, vehicle] : vehicles_)
-    {
-        if (vehicle.depth_gauge)
-            vehicle.depth_gauge->setHidden(!show_depth_ || !has_depth_gauge(vehicle.fix));
-    }
+    for (auto& [name, vehicle] : vehicles_) show_age_and_depth(name, vehicle);
     store_session_view();
 }
 
@@ -1562,8 +1607,34 @@ void goby::apps::zeromq::LiaisonMap::show_vehicles_dialog()
     table->setStyleClass("map-vehicle-styles");
     table->setHeaderCount(1);
     int column = 0;
-    for (const char* header : {"Vehicle", "Shown", "Trail", "Colour", "Symbol", ""})
+    for (const char* header : {"Vehicle", "Shown", "Trail", "Colour", "Symbol", "Age", "Depth", ""})
         table->elementAt(0, column++)->addNew<Wt::WText>(header);
+
+    auto* autos = dialog->contents()->addNew<Wt::WContainerWidget>();
+    autos->setStyleClass("map-auto-thresholds");
+    autos->addNew<Wt::WText>("Auto shows the age after ");
+    auto* age_seconds = autos->addNew<Wt::WDoubleSpinBox>();
+    age_seconds->addStyleClass("map-auto-age");
+    age_seconds->setRange(1, 3600);
+    age_seconds->setDecimals(0);
+    age_seconds->setValue(age_auto_seconds_);
+    autos->addNew<Wt::WText>(" s without a position, and the depth below ");
+    auto* depth_meters = autos->addNew<Wt::WDoubleSpinBox>();
+    depth_meters->addStyleClass("map-auto-depth");
+    depth_meters->setRange(0.1, 10000);
+    depth_meters->setDecimals(1);
+    depth_meters->setValue(depth_auto_meters_);
+    autos->addNew<Wt::WText>(" m.");
+    auto set_thresholds = [this, age_seconds, depth_meters]()
+    {
+        if (age_seconds->validate() == Wt::ValidationState::Valid)
+            age_auto_seconds_ = age_seconds->value();
+        if (depth_meters->validate() == Wt::ValidationState::Valid)
+            depth_auto_meters_ = depth_meters->value();
+        store_session_view();
+    };
+    age_seconds->changed().connect(set_thresholds);
+    depth_meters->changed().connect(set_thresholds);
 
     int row = 1;
     for (auto& [vehicle_name, vehicle] : vehicles_)
@@ -1581,10 +1652,19 @@ void goby::apps::zeromq::LiaisonMap::show_vehicles_dialog()
         auto* symbol = table->elementAt(row, 4)->addNew<Wt::WComboBox>();
         symbol->addStyleClass("map-style-symbol");
         for (const auto& choice : symbol_choices) symbol->addItem(choice.first);
-        auto* reset = table->elementAt(row, 5)->addNew<Wt::WPushButton>("Reset");
+        auto display_box = [&](int column, const char* cls)
+        {
+            auto* box = table->elementAt(row, column)->addNew<Wt::WComboBox>();
+            box->addStyleClass(cls);
+            for (const char* choice : {"Auto", "On", "Off"}) box->addItem(choice);
+            return box;
+        };
+        auto* age = display_box(5, "map-style-age");
+        auto* depth = display_box(6, "map-style-depth");
+        auto* reset = table->elementAt(row, 7)->addNew<Wt::WPushButton>("Reset");
         reset->addStyleClass("map-style-reset");
 
-        auto show_current = [this, name, shown, trail, colour, symbol]()
+        auto show_current = [this, name, shown, trail, colour, symbol, age, depth]()
         {
             const auto& v = vehicles_.at(name);
             shown->setChecked(!v.hidden);
@@ -1597,6 +1677,9 @@ void goby::apps::zeromq::LiaisonMap::show_vehicles_dialog()
                     if (symbol_choices[i].second == o->second.symbol())
                         index = i;
             symbol->setCurrentIndex(index);
+            // Auto, On, Off, as the enum's order
+            age->setCurrentIndex(v.age_mode - protobuf::MapView::AUTO);
+            depth->setCurrentIndex(v.depth_mode - protobuf::MapView::AUTO);
         };
         show_current();
 
@@ -1624,6 +1707,24 @@ void goby::apps::zeromq::LiaisonMap::show_vehicles_dialog()
                             o.clear_symbol();
                         else
                             o.set_symbol(static_cast<Symbol>(symbol_choices.at(index).second));
+                    });
+            });
+        age->activated().connect(
+            [change](int index)
+            {
+                change(
+                    [index](auto& o) {
+                        o.set_age(static_cast<protobuf::MapView::Display>(index +
+                                                                          protobuf::MapView::AUTO));
+                    });
+            });
+        depth->activated().connect(
+            [change](int index)
+            {
+                change(
+                    [index](auto& o) {
+                        o.set_depth(static_cast<protobuf::MapView::Display>(
+                            index + protobuf::MapView::AUTO));
                     });
             });
         reset->clicked().connect(
@@ -1873,6 +1974,10 @@ void goby::apps::zeromq::LiaisonMap::apply_view(const protobuf::MapView& given, 
     auto view = configured_view(map_cfg_);
     view.MergeFrom(given);
 
+    if (view.age_auto_seconds() > 0)
+        age_auto_seconds_ = view.age_auto_seconds();
+    if (view.depth_auto_meters() > 0)
+        depth_auto_meters_ = view.depth_auto_meters();
     set_show_age(view.show_age());
     if (age_box_)
         age_box_->setChecked(show_age_);
@@ -1922,6 +2027,8 @@ goby::apps::zeromq::protobuf::MapView goby::apps::zeromq::LiaisonMap::session_vi
     view.set_trail_seconds(trail_seconds());
     view.set_show_age(show_age_);
     view.set_show_depth(show_depth_);
+    view.set_age_auto_seconds(age_auto_seconds_);
+    view.set_depth_auto_meters(depth_auto_meters_);
     for (const auto& [name, vehicle] : vehicle_overrides_) *view.add_vehicle() = vehicle;
     return view;
 }

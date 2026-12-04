@@ -51,6 +51,19 @@ message MapView
     optional bool show_age = 12;
     optional bool show_depth = 13;
 
+    // Auto shows a vehicle's age once it goes this long without a position, and
+    // its depth gauge once it is deeper than this; each stays shown from then
+    // on
+    optional double age_auto_seconds = 15;
+    optional double depth_auto_meters = 16;
+
+    enum Display
+    {
+        AUTO = 1;
+        ON = 2;
+        OFF = 3;
+    }
+
     // overrides the configured style for that vehicle
     message Vehicle
     {
@@ -59,6 +72,9 @@ message MapView
         optional ProtobufMapConfig.Style.Symbol symbol = 3;
         optional bool hidden = 4;
         optional bool trail = 5;
+        // Show age and Show depth turn on every vehicle in AUTO
+        optional Display age = 6;
+        optional Display depth = 7;
     }
     repeated Vehicle vehicle = 14;
 }

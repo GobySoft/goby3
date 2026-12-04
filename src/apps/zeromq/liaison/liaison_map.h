@@ -95,6 +95,11 @@ class LiaisonMap : public goby::zeromq::LiaisonContainer
         bool hidden{false};
         bool trail_shown{true};
         bool style_changed{true};
+        protobuf::MapView::Display age_mode{protobuf::MapView::AUTO};
+        protobuf::MapView::Display depth_mode{protobuf::MapView::AUTO};
+        // Auto's condition has been met since the mode was last set
+        bool age_latched{false};
+        bool depth_latched{false};
         std::string colour;
         protobuf::ProtobufMapConfig::Style::Symbol symbol{
             protobuf::ProtobufMapConfig::Style::ARROW};
@@ -157,6 +162,9 @@ class LiaisonMap : public goby::zeromq::LiaisonContainer
     std::string row_style(const std::string& name, const Vehicle& vehicle) const;
     std::string label_text(const std::string& name, const Vehicle& vehicle,
                            std::chrono::steady_clock::duration age) const;
+    bool age_shown(const Vehicle& vehicle) const;
+    bool depth_shown(const Vehicle& vehicle) const;
+    void show_age_and_depth(const std::string& name, Vehicle& vehicle);
     std::string track_js(const std::string& name, Vehicle& vehicle);
     std::string ellipse_js(const std::string& name, Vehicle& vehicle);
     std::string features_js();
@@ -208,6 +216,8 @@ class LiaisonMap : public goby::zeromq::LiaisonContainer
     bool fitted_{false};
     bool show_age_;
     bool show_depth_;
+    double age_auto_seconds_{10};
+    double depth_auto_meters_{1};
     int trail_step_;
     std::chrono::steady_clock::time_point last_trail_age_;
     std::string followed_;
