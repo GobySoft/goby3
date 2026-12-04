@@ -1,0 +1,64 @@
+// Copyright 2026:
+//   GobySoft, LLC (2013-)
+//   Community contributors (see AUTHORS file)
+// File authors:
+//   Toby Schneider <toby@gobysoft.org>
+//
+//
+// This file is part of the Goby Underwater Autonomy Project Binaries
+// ("The Goby Binaries").
+//
+// The Goby Binaries are free software: you can redistribute them and/or modify
+// them under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 2 of the License, or
+// (at your option) any later version.
+//
+// The Goby Binaries are distributed in the hope that they will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Goby.  If not, see <http://www.gnu.org/licenses/>.
+syntax = "proto2";
+import "goby/zeromq/protobuf/liaison_config.proto";
+
+package goby.apps.zeromq.protobuf;
+
+// What a viewer can change on the Map tab. Each browser keeps its own; a
+// profile is one saved by name for any browser to choose. Choosing one returns
+// what it leaves unset (including overlays it does not list) to the configured
+// state.
+message MapView
+{
+    // kept by the browser
+    optional string base_layer = 1;
+    message Overlay
+    {
+        required string name = 1;
+        required bool shown = 2;
+    }
+    repeated Overlay overlay = 2;
+    optional double lat = 3;
+    optional double lon = 4;
+    optional int32 zoom = 5;
+    optional int32 map_height = 6;
+    optional bool map_expanded = 7;
+
+    // kept by the server for the session
+    optional string follow = 10;
+    optional int32 trail_seconds = 11;
+    optional bool show_age = 12;
+    optional bool show_depth = 13;
+
+    // overrides the configured style for that vehicle
+    message Vehicle
+    {
+        required string name = 1;
+        optional string colour = 2;
+        optional ProtobufMapConfig.Style.Symbol symbol = 3;
+        optional bool hidden = 4;
+        optional bool trail = 5;
+    }
+    repeated Vehicle vehicle = 14;
+}

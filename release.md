@@ -2,6 +2,10 @@
 
 ## Version 3.8.2
 
+### Liaison
+
+- The Map tab's Vehicles dialog shows or hides each vehicle and sets its trail, colour and symbol. Each browser keeps its view (layers, height, Follow, Trail, Show age and Show depth, and the vehicles' styles) across a reload, and Save profile saves it by name for any browser to choose under Profile ([#513](https://github.com/GobySoft/goby3/issues/513)).
+
 ### Bugs
 
 - Fixed pAcommsHandler's `MOVE_LISTEN_DRIVER_TO_PRIMARY` never restarting the old primary driver after an `ACOMMS_DRIVER_RESET` (or driver failure), so the swapped-out modem stopped listening and a second swap could not bring it back ([#536](https://github.com/GobySoft/goby3/pull/536)).

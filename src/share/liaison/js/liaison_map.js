@@ -34,6 +34,7 @@
     function installLayerControl(m) {
         var key = 'goby-liaison-map-layers';
         m.gobyOverlays = {};
+        m.gobyDefaults = {};
         m.gobyBases = {};
         m.gobyUnitLayers = [];
         m.gobySaved = { overlays: {} };
@@ -56,11 +57,12 @@
                 m.gobyControl().removeLayer(old);
             }
             m.gobyOverlays[name] = layer;
+            m.gobyDefaults[name] = shown;
             m.gobyControl().addOverlay(layer, name);
             if (name in m.gobySaved.overlays ? m.gobySaved.overlays[name] : shown)
                 layer.addTo(m);
         };
-        m.on('baselayerchange overlayadd overlayremove', function () {
+        m.gobySaveLayers = function () {
             var saved = m.gobySaved, n;
             for (n in m.gobyBases)
                 if (m.hasLayer(m.gobyBases[n]))
@@ -70,7 +72,37 @@
             try {
                 localStorage.setItem(key, JSON.stringify(saved));
             } catch (e) {}
-        });
+        };
+        m.on('baselayerchange overlayadd overlayremove', m.gobySaveLayers);
+
+        // v: a MapView's browser parts (see map_view.proto); overlays it does not list, and the
+        // base layer if it names none, return to their configured state
+        m.gobyApplyView = function (v) {
+            var base = v.base_layer in m.gobyBases ? v.base_layer : m.gobyFirstBase, n;
+            for (n in m.gobyBases)
+                if (n !== base)
+                    m.removeLayer(m.gobyBases[n]);
+            if (base in m.gobyBases)
+                m.gobyBases[base].addTo(m);
+            var shown = {};
+            (v.overlay || []).forEach(function (o) { shown[o.name] = !!o.shown; });
+            // layers registered later (vehicle layers, charts) follow the view too
+            m.gobySaved.overlays = {};
+            for (n in shown)
+                m.gobySaved.overlays[n] = shown[n];
+            for (n in m.gobyOverlays) {
+                var layer = m.gobyOverlays[n];
+                if (n in shown ? shown[n] : m.gobyDefaults[n])
+                    layer.addTo(m);
+                else
+                    m.removeLayer(layer);
+            }
+            m.gobySaveLayers();
+            if (isFinite(v.lat) && isFinite(v.lon))
+                m.setView([v.lat, v.lon], isFinite(v.zoom) ? v.zoom : m.getZoom());
+            else if (isFinite(v.zoom))
+                m.setZoom(v.zoom);
+        };
 
         var units = L.control({ position: 'bottomleft' });
         units.onAdd = function () {
@@ -110,6 +142,7 @@
         });
         if (Object.keys(m.gobyBases).length > 1)
             m.gobyControl();
+        m.gobyFirstBase = first;
         var base = m.gobySaved.base in m.gobyBases ? m.gobySaved.base : first;
         if (base !== null)
             m.gobyBases[base].addTo(m);
@@ -125,6 +158,30 @@
     // so the server's and browser's clocks need not agree. S is the trail in seconds (<0: all).
     function installTracks(m) {
         m.gobyTracks = {};
+        // per vehicle: whether it, and its track, are shown
+        m.gobyVehicleViews = {};
+        m.gobyShown = function (name, track) {
+            var v = m.gobyVehicleViews[name];
+            return !v || (v.shown && (!track || v.trail));
+        };
+        var place = function (layer, shown) {
+            if (shown)
+                layer.addTo(m);
+            else
+                m.removeLayer(layer);
+        };
+        m.gobyVehicleView = function (name, colour, shown, trail) {
+            m.gobyVehicleViews[name] = { shown: shown, trail: trail };
+            var t = m.gobyTracks[name], e = m.gobyEllipses && m.gobyEllipses[name];
+            if (t) {
+                t.setStyle({ color: colour });
+                place(t, m.gobyShown(name, true));
+            }
+            if (e) {
+                e.setStyle({ color: colour });
+                place(e, m.gobyShown(name, false));
+            }
+        };
         m.gobyShow = function (t, S, force) {
             var i = 0;
             if (S >= 0) {
@@ -144,7 +201,9 @@
                 t = m.gobyTracks[name] = L.polyline([], {
                     color: colour, weight: 2, opacity: 0.8, interactive: false,
                     className: 'map-track ' + cls
-                }).addTo(m);
+                });
+                if (m.gobyShown(name, true))
+                    t.addTo(m);
                 t.all = [];
             }
             var now = Date.now();
@@ -207,12 +266,14 @@
                 points.push([lat + north * perMetre,
                              lon + east * perMetre / Math.cos(lat * Math.PI / 180)]);
             }
-            if (!e)
+            if (!e) {
                 e = m.gobyEllipses[name] = L.polygon(points, {
                     color: colour, weight: 1, fillOpacity: 0.12, interactive: false,
                     className: 'map-ellipse ' + cls
-                }).addTo(m);
-            else
+                });
+                if (m.gobyShown(name, false))
+                    e.addTo(m);
+            } else
                 e.setLatLngs(points);
         };
     }
@@ -772,6 +833,26 @@
         });
     };
 
+    // The browser's parts of a MapView (see map_view.proto), for saving a profile. P: the panel
+    gobyMap.captureView = function (m, P) {
+        var v = { overlay: [] }, n;
+        for (n in m.gobyBases)
+            if (m.hasLayer(m.gobyBases[n]))
+                v.base_layer = n;
+        for (n in m.gobyOverlays)
+            v.overlay.push({ name: n, shown: m.hasLayer(m.gobyOverlays[n]) });
+        var c = m.getCenter();
+        v.lat = c.lat;
+        v.lon = c.lng;
+        v.zoom = Math.round(m.getZoom());
+        if (P && P.gobyView) {
+            var h = P.gobyView(null);
+            v.map_height = h.map_height;
+            v.map_expanded = h.map_expanded;
+        }
+        return v;
+    };
+
     // The map's height is kept by the browser, so dragging and resizing need no round trip.
     // Expanded and full screen fit the map below the controls; the handle sets the height
     // otherwise. o: the panel, frame, handle, expand and fullscreen elements; the configured
@@ -828,6 +909,19 @@
                 if (st.expanded && !full())
                     setTimeout(function () { P.scrollIntoView({ block: 'start' }); }, 0);
             }
+        };
+
+        // v: map_height and map_expanded to set, or null; returns them
+        P.gobyView = function (v) {
+            if (v) {
+                if (v.map_height >= min)
+                    st.height = Math.round(v.map_height);
+                if (typeof v.map_expanded === 'boolean')
+                    st.expanded = v.map_expanded;
+                save();
+                P.gobySize();
+            }
+            return { map_height: st.height, map_expanded: st.expanded };
         };
 
         H.tabIndex = 0;

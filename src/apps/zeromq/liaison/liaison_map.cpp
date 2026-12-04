@@ -22,12 +22,15 @@
 // along with Goby.  If not, see <http://www.gnu.org/licenses/>.
 
 #include <algorithm> // for min, max
+#include <array>     // for array
 #include <cmath>     // for isnan, lround, cos, sqrt
 #include <cstdio>    // for snprintf
 #include <cstdlib>   // for abs
 #include <ctime>     // for strftime
+#include <functional> // for function
 #include <iomanip>   // for setprecision
 #include <iterator>  // for distance
+#include <memory>    // for make_shared
 #include <regex>     // for regex_search
 #include <sstream>   // for ostringstream
 #include <string>    // for string
@@ -39,11 +42,15 @@
 #include <Wt/Json/Value.h>       // for Value
 #include <Wt/WApplication.h>     // for WApplication
 #include <Wt/WCheckBox.h>        // for WCheckBox
+#include <Wt/WColor.h>           // for WColor
+#include <Wt/WColorPicker.h>     // for WColorPicker
 #include <Wt/WComboBox.h>        // for WComboBox
 #include <Wt/WContainerWidget.h> // for WContainerWidget
+#include <Wt/WDialog.h>          // for WDialog
 #include <Wt/WFileResource.h>    // for WFileResource
 #include <Wt/WFileUpload.h>      // for WFileUpload
 #include <Wt/WLength.h>          // for WLength
+#include <Wt/WLineEdit.h>        // for WLineEdit
 #include <Wt/WMemoryResource.h>  // for WMemoryResource
 #include <Wt/WMessageBox.h>      // for WMessageBox
 #include <Wt/WPushButton.h>      // for WPushButton
@@ -343,7 +350,8 @@ std::string trail_label(int seconds)
 
 goby::apps::zeromq::LiaisonMap::LiaisonMap(const protobuf::LiaisonConfig& cfg,
                                            std::shared_ptr<const MapStore> store,
-                                           std::shared_ptr<MapOutbox> outbox)
+                                           std::shared_ptr<MapOutbox> outbox,
+                                           std::shared_ptr<MapProfiles> profiles)
     : map_cfg_(cfg.pb_map_config()),
       store_(std::move(store)),
       update_freq_(cfg.update_freq()),
@@ -354,7 +362,10 @@ goby::apps::zeromq::LiaisonMap::LiaisonMap(const protobuf::LiaisonConfig& cfg,
       enc_dir_(enc::directory(map_cfg_)),
       user_drag_(this, "userDrag"),
       menu_action_(this, "menuAction"),
-      outbox_(std::move(outbox))
+      outbox_(std::move(outbox)),
+      profiles_(std::move(profiles)),
+      restore_view_(this, "restoreView"),
+      capture_view_(this, "captureView")
 {
     set_name("Map");
 
@@ -387,6 +398,8 @@ goby::apps::zeromq::LiaisonMap::LiaisonMap(const protobuf::LiaisonConfig& cfg,
 
     user_drag_.connect([this]() { set_following(""); });
     menu_action_.connect(this, &LiaisonMap::handle_menu_action);
+    restore_view_.connect(this, &LiaisonMap::restore_view);
+    capture_view_.connect(this, &LiaisonMap::save_profile);
 
     if (cfg.app().has_geodesy())
         datum_.emplace(cfg.app().geodesy().lat_origin(), cfg.app().geodesy().lon_origin());
@@ -424,6 +437,7 @@ void goby::apps::zeromq::LiaisonMap::focus()
         Wt::WApplication::instance()->doJavaScript("{var p=" + map_panel_->jsRef() +
                                                    ";if(p&&p.gobySize)p.gobySize();}");
         run_map_js("m.invalidateSize();");
+        refresh_profiles();
         update_map();
     }
     update_timer();
@@ -482,6 +496,10 @@ void goby::apps::zeromq::LiaisonMap::create_map()
         ",map:function(){var m=" + map_->mapJsRef() + ";if(m){" + js_setup_ + "}return m;}});");
 
     for (const auto& cell : enc::stored_cells(enc_dir_)) add_enc_cell(cell);
+
+    Wt::WApplication::instance()->doJavaScript(
+        "{var v='';try{v=localStorage.getItem('goby-liaison-map-view')||'';}catch(e){}" +
+        restore_view_.createCall({"v"}) + "}");
 }
 
 std::string goby::apps::zeromq::LiaisonMap::map_size_js() const
@@ -553,6 +571,11 @@ void goby::apps::zeromq::LiaisonMap::create_controls(Wt::WContainerWidget* paren
     fit_button->addStyleClass("map-fit");
     fit_button->clicked().connect([this]() { fit_all(); });
 
+    auto* vehicles_button = controls->addNew<Wt::WPushButton>("Vehicles");
+    vehicles_button->addStyleClass("map-vehicles-button");
+    vehicles_button->setToolTip("Show, hide and restyle each vehicle");
+    vehicles_button->clicked().connect([this]() { show_vehicles_dialog(); });
+
     auto* clear_button = controls->addNew<Wt::WPushButton>("Clear tracks");
     clear_button->addStyleClass("map-clear");
     clear_button->clicked().connect([this]() { clear_tracks(); });
@@ -561,35 +584,15 @@ void goby::apps::zeromq::LiaisonMap::create_controls(Wt::WContainerWidget* paren
     pause_button_->addStyleClass("map-pause");
     pause_button_->clicked().connect([this]() { toggle_pause(); });
 
-    auto* age_box = controls->addNew<Wt::WCheckBox>("Show age");
-    age_box->addStyleClass("map-show-age");
-    age_box->setChecked(show_age_);
-    age_box->changed().connect(
-        [this, age_box]()
-        {
-            show_age_ = age_box->isChecked();
-            const auto now = std::chrono::steady_clock::now();
-            for (auto& [name, vehicle] : vehicles_)
-            {
-                if (vehicle.label)
-                    vehicle.label->setText(
-                        Wt::WString::fromUTF8(label_text(name, vehicle, now - vehicle.received)));
-            }
-        });
+    age_box_ = controls->addNew<Wt::WCheckBox>("Show age");
+    age_box_->addStyleClass("map-show-age");
+    age_box_->setChecked(show_age_);
+    age_box_->changed().connect([this]() { set_show_age(age_box_->isChecked()); });
 
-    auto* depth_box = controls->addNew<Wt::WCheckBox>("Show depth");
-    depth_box->addStyleClass("map-show-depth");
-    depth_box->setChecked(show_depth_);
-    depth_box->changed().connect(
-        [this, depth_box]()
-        {
-            show_depth_ = depth_box->isChecked();
-            for (auto& [name, vehicle] : vehicles_)
-            {
-                if (vehicle.depth_gauge)
-                    vehicle.depth_gauge->setHidden(!show_depth_ || !has_depth_gauge(vehicle.fix));
-            }
-        });
+    depth_box_ = controls->addNew<Wt::WCheckBox>("Show depth");
+    depth_box_->addStyleClass("map-show-depth");
+    depth_box_->setChecked(show_depth_);
+    depth_box_->changed().connect([this]() { set_show_depth(depth_box_->isChecked()); });
 
     // handled in the browser, which keeps the height (see map_size_js)
     expand_button_ = controls->addNew<Wt::WPushButton>("Expand");
@@ -606,16 +609,18 @@ void goby::apps::zeromq::LiaisonMap::create_controls(Wt::WContainerWidget* paren
     auto* trail = controls->addNew<Wt::WContainerWidget>();
     trail->setStyleClass("map-trail-group");
     trail->addNew<Wt::WText>("Trail:");
-    auto* trail_slider = trail->addNew<Wt::WSlider>();
-    trail_slider->addStyleClass("map-trail");
-    trail_slider->setNativeControl(true);
-    trail_slider->setRange(0, trail_steps.size() - 1);
-    trail_slider->setValue(trail_step_);
-    trail_slider->valueChanged().connect([this](int step) { set_trail(step); });
-    trail_slider->sliderMoved().connect([this](int step) { set_trail(step); });
+    trail_slider_ = trail->addNew<Wt::WSlider>();
+    trail_slider_->addStyleClass("map-trail");
+    trail_slider_->setNativeControl(true);
+    trail_slider_->setRange(0, trail_steps.size() - 1);
+    trail_slider_->setValue(trail_step_);
+    trail_slider_->valueChanged().connect([this](int step) { set_trail(step); });
+    trail_slider_->sliderMoved().connect([this](int step) { set_trail(step); });
     trail_text_ = trail->addNew<Wt::WText>();
     trail_text_->setStyleClass("map-trail-points");
     set_trail(trail_step_);
+
+    create_profile_controls(controls);
 
     if (map_cfg_.enc_upload())
     {
@@ -942,18 +947,19 @@ void goby::apps::zeromq::LiaisonMap::update_map()
     const auto stale_timeout = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
         std::chrono::duration<double>(map_cfg_.stale_timeout_seconds()));
 
+    if (profiles_ && profiles_->version() != profiles_version_)
+        refresh_profiles();
+
     std::string tracks;
     for (auto& [name, vehicle] : vehicles_)
     {
-        if (vehicle.hidden)
-        {
-            vehicle.unsent_track.clear();
-            continue;
-        }
+        // a hidden vehicle's track is still sent, for when it is shown again
         if (!vehicle.marker)
             add_vehicle_ui(name, vehicle);
+        if (vehicle.style_changed)
+            tracks += show_style(name, vehicle);
 
-        if (name == followed_ && vehicle.fix_changed)
+        if (name == followed_ && vehicle.fix_changed && !vehicle.hidden)
             map_->panTo(Wt::WLeafletMap::Coordinate(vehicle.fix.lat, vehicle.fix.lon));
 
         if (vehicle.fix_changed)
@@ -973,9 +979,15 @@ void goby::apps::zeromq::LiaisonMap::update_map()
     if (!fitted_ && map_cfg_.fit_on_first_fix() && !vehicles_.empty())
     {
         fitted_ = true;
-        fit_all();
+        if (followed_.empty())
+            fit_all();
     }
 
+    if (redraw_features_)
+    {
+        redraw_features_ = false;
+        feature_seq_ = 0;
+    }
     tracks += features_js();
 
     // layers first: the tracks, ellipses and features that follow name them
@@ -1036,8 +1048,12 @@ void goby::apps::zeromq::LiaisonMap::add_vehicle_ui(const std::string& name, Veh
     vehicle.row->setStyleClass(row_style(name, vehicle));
 
     follow_box_->insertItem(index + 1, Wt::WString::fromUTF8(name));
+    // followed before it appeared, from a saved view
+    if (name == followed_)
+        follow_box_->setCurrentIndex(index + 1);
     waiting_text_->hide();
     vehicle.fix_changed = true;
+    vehicle.style_changed = true;
 }
 
 void goby::apps::zeromq::LiaisonMap::show_column(int column)
@@ -1307,15 +1323,65 @@ void goby::apps::zeromq::LiaisonMap::apply_style(Vehicle& vehicle)
         if (style.has_hidden())
             hidden = style.hidden();
     }
+
+    bool trail = true;
+    auto override = vehicle_overrides_.find(fix.name);
+    if (override != vehicle_overrides_.end())
+    {
+        const auto& o = override->second;
+        if (o.has_colour())
+            colour = safe_colour(o.colour(), colour);
+        if (o.has_symbol())
+            symbol = o.symbol();
+        if (o.has_hidden())
+            hidden = o.hidden();
+        if (o.has_trail())
+            trail = o.trail();
+    }
+
+    if (colour != vehicle.colour || symbol != vehicle.symbol || hidden != vehicle.hidden ||
+        trail != vehicle.trail_shown)
+        vehicle.style_changed = true;
+    if (hidden != vehicle.hidden)
+        redraw_features_ = true;
     vehicle.colour = colour;
     vehicle.symbol = symbol;
-
-    if (hidden != vehicle.hidden && vehicle.marker)
-    {
-        vehicle.marker_widget->setHidden(hidden);
-        vehicle.row->setHidden(hidden);
-    }
     vehicle.hidden = hidden;
+    vehicle.trail_shown = trail;
+}
+
+std::string goby::apps::zeromq::LiaisonMap::show_style(const std::string& name, Vehicle& vehicle)
+{
+    vehicle.style_changed = false;
+    vehicle.marker_widget->setHidden(vehicle.hidden);
+    vehicle.row->setHidden(vehicle.hidden);
+    vehicle.arrow->setText(symbol_svg(vehicle.symbol, vehicle.fix.heading, vehicle.colour));
+    return "m.gobyVehicleView(" + Wt::WWebWidget::jsStringLiteral(name) + "," +
+           Wt::WWebWidget::jsStringLiteral(vehicle.colour) + "," +
+           (vehicle.hidden ? "false" : "true") + "," + (vehicle.trail_shown ? "true" : "false") +
+           ");";
+}
+
+void goby::apps::zeromq::LiaisonMap::restyle(const std::string& name)
+{
+    auto it = vehicles_.find(name);
+    if (it == vehicles_.end())
+        return;
+    apply_style(it->second);
+    // while paused too, so the change is seen
+    if (it->second.marker && it->second.style_changed)
+    {
+        std::string js = show_style(name, it->second);
+        if (redraw_features_)
+        {
+            redraw_features_ = false;
+            feature_seq_ = 0;
+            js += features_js();
+        }
+        run_map_js(pending_js_ + js);
+        pending_js_.clear();
+    }
+    store_session_view();
 }
 
 void goby::apps::zeromq::LiaisonMap::run_map_js(const std::string& js)
@@ -1408,6 +1474,7 @@ void goby::apps::zeromq::LiaisonMap::set_following(const std::string& name)
     auto it = vehicles_.find(name);
     if (map_ && it != vehicles_.end())
         map_->panTo(Wt::WLeafletMap::Coordinate(it->second.fix.lat, it->second.fix.lon));
+    store_session_view();
 }
 
 void goby::apps::zeromq::LiaisonMap::toggle_pause()
@@ -1425,6 +1492,446 @@ void goby::apps::zeromq::LiaisonMap::set_trail(int step)
     trail_text_->setText(trail_label(trail_seconds()));
     if (map_)
         run_map_js("m.gobyTrail(" + std::to_string(trail_seconds()) + ",true);");
+    store_session_view();
+}
+
+void goby::apps::zeromq::LiaisonMap::set_show_age(bool show)
+{
+    show_age_ = show;
+    const auto now = std::chrono::steady_clock::now();
+    for (auto& [name, vehicle] : vehicles_)
+    {
+        if (vehicle.label)
+            vehicle.label->setText(
+                Wt::WString::fromUTF8(label_text(name, vehicle, now - vehicle.received)));
+    }
+    store_session_view();
+}
+
+void goby::apps::zeromq::LiaisonMap::set_show_depth(bool show)
+{
+    show_depth_ = show;
+    for (auto& [name, vehicle] : vehicles_)
+    {
+        if (vehicle.depth_gauge)
+            vehicle.depth_gauge->setHidden(!show_depth_ || !has_depth_gauge(vehicle.fix));
+    }
+    store_session_view();
 }
 
 int goby::apps::zeromq::LiaisonMap::trail_seconds() const { return trail_steps.at(trail_step_); }
+
+namespace
+{
+const std::array<std::pair<const char*, int>, 6> symbol_choices{{{"Default", 0},
+                                                                 {"Arrow", Style::ARROW},
+                                                                 {"Ship", Style::SHIP},
+                                                                 {"Ring", Style::RING},
+                                                                 {"Diamond", Style::DIAMOND},
+                                                                 {"Dot", Style::DOT}}};
+
+std::string hex_colour(const Wt::WColor& colour)
+{
+    char buffer[8];
+    std::snprintf(buffer, sizeof(buffer), "#%02x%02x%02x", colour.red(), colour.green(),
+                  colour.blue());
+    return buffer;
+}
+
+// the colour picker takes only #rrggbb
+Wt::WColor picker_colour(const std::string& colour)
+{
+    static const std::regex hex{"^#[0-9A-Fa-f]{6}$"};
+    if (std::regex_match(colour, hex))
+        return Wt::WColor(Wt::WString::fromUTF8(colour));
+    return Wt::WColor(0x7a, 0x7f, 0x85);
+}
+} // namespace
+
+void goby::apps::zeromq::LiaisonMap::show_vehicles_dialog()
+{
+    auto* dialog = addChild(std::make_unique<Wt::WDialog>("Vehicles"));
+    dialog->addStyleClass("map-vehicles-dialog");
+    dialog->setClosable(true);
+    dialog->rejectWhenEscapePressed();
+
+    if (vehicles_.empty())
+        dialog->contents()->addNew<Wt::WText>("No vehicles yet.");
+
+    auto* table = dialog->contents()->addNew<Wt::WTable>();
+    table->setStyleClass("map-vehicle-styles");
+    table->setHeaderCount(1);
+    int column = 0;
+    for (const char* header : {"Vehicle", "Shown", "Trail", "Colour", "Symbol", ""})
+        table->elementAt(0, column++)->addNew<Wt::WText>(header);
+
+    int row = 1;
+    for (auto& [vehicle_name, vehicle] : vehicles_)
+    {
+        const std::string name = vehicle_name;
+        table->rowAt(row)->setStyleClass("map-vehicle-style");
+        table->elementAt(row, 0)->addNew<Wt::WText>(Wt::WString::fromUTF8(name),
+                                                    Wt::TextFormat::Plain);
+        auto* shown = table->elementAt(row, 1)->addNew<Wt::WCheckBox>();
+        shown->addStyleClass("map-style-shown");
+        auto* trail = table->elementAt(row, 2)->addNew<Wt::WCheckBox>();
+        trail->addStyleClass("map-style-trail");
+        auto* colour = table->elementAt(row, 3)->addNew<Wt::WColorPicker>();
+        colour->addStyleClass("map-style-colour");
+        auto* symbol = table->elementAt(row, 4)->addNew<Wt::WComboBox>();
+        symbol->addStyleClass("map-style-symbol");
+        for (const auto& choice : symbol_choices) symbol->addItem(choice.first);
+        auto* reset = table->elementAt(row, 5)->addNew<Wt::WPushButton>("Reset");
+        reset->addStyleClass("map-style-reset");
+
+        auto show_current = [this, name, shown, trail, colour, symbol]()
+        {
+            const auto& v = vehicles_.at(name);
+            shown->setChecked(!v.hidden);
+            trail->setChecked(v.trail_shown);
+            colour->setColor(picker_colour(v.colour));
+            int index = 0;
+            auto o = vehicle_overrides_.find(name);
+            if (o != vehicle_overrides_.end() && o->second.has_symbol())
+                for (int i = 0, n = symbol_choices.size(); i < n; ++i)
+                    if (symbol_choices[i].second == o->second.symbol())
+                        index = i;
+            symbol->setCurrentIndex(index);
+        };
+        show_current();
+
+        auto change = [this, name](const std::function<void(protobuf::MapView::Vehicle&)>& edit)
+        {
+            auto& o = vehicle_overrides_[name];
+            o.set_name(name);
+            edit(o);
+            restyle(name);
+        };
+        shown->changed().connect(
+            [change, shown]() { change([shown](auto& o) { o.set_hidden(!shown->isChecked()); }); });
+        trail->changed().connect(
+            [change, trail]() { change([trail](auto& o) { o.set_trail(trail->isChecked()); }); });
+        colour->changed().connect(
+            [change, colour]()
+            { change([colour](auto& o) { o.set_colour(hex_colour(colour->color())); }); });
+        symbol->activated().connect(
+            [change](int index)
+            {
+                change(
+                    [index](auto& o)
+                    {
+                        if (index == 0)
+                            o.clear_symbol();
+                        else
+                            o.set_symbol(static_cast<Symbol>(symbol_choices.at(index).second));
+                    });
+            });
+        reset->clicked().connect(
+            [this, name, show_current]()
+            {
+                vehicle_overrides_.erase(name);
+                restyle(name);
+                show_current();
+            });
+        ++row;
+    }
+
+    auto* close = dialog->footer()->addNew<Wt::WPushButton>("Close");
+    close->addStyleClass("map-vehicles-close");
+    close->clicked().connect(dialog, &Wt::WDialog::accept);
+    dialog->finished().connect([this, dialog]() { removeChild(dialog); });
+    dialog->show();
+}
+
+void goby::apps::zeromq::LiaisonMap::create_profile_controls(Wt::WContainerWidget* parent)
+{
+    if (!profiles_)
+        return;
+
+    auto* group = parent->addNew<Wt::WContainerWidget>();
+    group->setStyleClass("map-profile-group");
+    group->addNew<Wt::WText>("Profile:");
+    profile_box_ = group->addNew<Wt::WComboBox>();
+    profile_box_->addStyleClass("map-profile");
+    profile_box_->setToolTip("Choose a saved view; Default is goby_liaison's configuration");
+    // activated, not changed, so choosing the shown profile again applies it again
+    profile_box_->activated().connect([this](int index) { choose_profile(index); });
+
+    auto* save = group->addNew<Wt::WPushButton>("Save profile");
+    save->addStyleClass("map-profile-save");
+    save->setToolTip("Save this view (layers, centre, height, Follow, Trail, the boxes and the "
+                     "vehicles' styles) for any browser to choose");
+    save->clicked().connect([this]() { show_save_profile_dialog(); });
+
+    delete_profile_button_ = group->addNew<Wt::WPushButton>("Delete profile");
+    delete_profile_button_->addStyleClass("map-profile-delete");
+    delete_profile_button_->clicked().connect([this]() { delete_profile(); });
+
+    profile_status_ = group->addNew<Wt::WText>("", Wt::TextFormat::Plain);
+    profile_status_->setStyleClass("map-profile-status");
+
+    refresh_profiles();
+}
+
+void goby::apps::zeromq::LiaisonMap::refresh_profiles()
+{
+    if (!profile_box_)
+        return;
+    profiles_version_ = profiles_->version();
+
+    const auto current =
+        profile_box_->currentIndex() > 0 ? profile_box_->currentText() : Wt::WString();
+    std::vector<std::string> names;
+    try
+    {
+        names = profiles_->names();
+    }
+    catch (const std::exception& e)
+    {
+        profile_status_->setText(Wt::WString::fromUTF8(e.what()));
+    }
+
+    profile_box_->clear();
+    profile_box_->addItem("Default");
+    for (const auto& name : names) profile_box_->addItem(Wt::WString::fromUTF8(name));
+    profile_box_->setCurrentIndex(std::max(0, profile_box_->findText(current)));
+    delete_profile_button_->setDisabled(profile_box_->currentIndex() <= 0);
+}
+
+void goby::apps::zeromq::LiaisonMap::choose_profile(int index)
+{
+    delete_profile_button_->setDisabled(index <= 0);
+    if (index <= 0)
+    {
+        apply_view(protobuf::MapView(), true);
+        profile_status_->setText("");
+        return;
+    }
+
+    const auto name = profile_box_->itemText(index).toUTF8();
+    std::optional<protobuf::MapView> view;
+    try
+    {
+        view = profiles_->load(name);
+    }
+    catch (const std::exception& e)
+    {
+        profile_status_->setText(Wt::WString::fromUTF8(e.what()));
+        return;
+    }
+    if (!view)
+    {
+        profile_status_->setText(Wt::WString::fromUTF8(name + " no longer exists"));
+        refresh_profiles();
+        return;
+    }
+    apply_view(*view, true);
+    profile_status_->setText("");
+}
+
+void goby::apps::zeromq::LiaisonMap::show_save_profile_dialog()
+{
+    auto* dialog = addChild(std::make_unique<Wt::WDialog>("Save profile"));
+    dialog->addStyleClass("map-profile-dialog");
+    dialog->setClosable(true);
+    dialog->rejectWhenEscapePressed();
+
+    dialog->contents()->addNew<Wt::WText>("Name: ");
+    auto* edit = dialog->contents()->addNew<Wt::WLineEdit>(
+        profile_box_->currentIndex() > 0 ? profile_box_->currentText() : Wt::WString());
+    edit->addStyleClass("map-profile-name");
+    edit->setMaxLength(64);
+    auto* note = dialog->contents()->addNew<Wt::WText>("", Wt::TextFormat::Plain);
+    note->setStyleClass("map-profile-note");
+
+    auto* save = dialog->footer()->addNew<Wt::WPushButton>("Save");
+    save->addStyleClass("map-profile-save-confirm");
+    save->setDefault(true);
+    auto* cancel = dialog->footer()->addNew<Wt::WPushButton>("Cancel");
+    cancel->clicked().connect(dialog, &Wt::WDialog::reject);
+
+    // a second Save with the same name replaces that profile
+    auto replacing = std::make_shared<std::string>();
+    auto submit = [this, dialog, edit, note, replacing]()
+    {
+        auto name = edit->text().toUTF8();
+        name.erase(0, name.find_first_not_of(" \t"));
+        name.erase(name.find_last_not_of(" \t") + 1);
+        if (!MapProfiles::valid_name(name))
+        {
+            note->setText("Give a name of up to 64 characters, other than Default.");
+            return;
+        }
+        if (profile_box_->findText(Wt::WString::fromUTF8(name)) > 0 && *replacing != name)
+        {
+            *replacing = name;
+            note->setText(name + " exists: Save again to replace it.");
+            return;
+        }
+        dialog->accept();
+        // the layers, centre and height are the browser's, so it sends them with the name
+        Wt::WApplication::instance()->doJavaScript(
+            "{var m=" + map_->mapJsRef() + ",P=" + map_panel_->jsRef() + ";if(m){" + js_setup_ +
+            capture_view_.createCall({"JSON.stringify(gobyMap.captureView(m,P))",
+                                      Wt::WWebWidget::jsStringLiteral(name)}) +
+            "}}");
+    };
+    save->clicked().connect(submit);
+    edit->enterPressed().connect(submit);
+
+    dialog->finished().connect([this, dialog]() { removeChild(dialog); });
+    dialog->show();
+    edit->setFocus();
+}
+
+void goby::apps::zeromq::LiaisonMap::delete_profile()
+{
+    if (profile_box_->currentIndex() <= 0)
+        return;
+    const auto name = profile_box_->currentText().toUTF8();
+    auto* box = addChild(std::make_unique<Wt::WMessageBox>(
+        "Delete profile", Wt::WString::fromUTF8("Delete the profile " + name + "?"),
+        Wt::Icon::Question, Wt::StandardButton::Yes | Wt::StandardButton::No));
+    box->addStyleClass("map-profile-delete-confirm");
+    box->buttonClicked().connect(
+        [this, box, name](Wt::StandardButton button)
+        {
+            if (button == Wt::StandardButton::Yes)
+            {
+                try
+                {
+                    profiles_->remove(name);
+                    profile_status_->setText(Wt::WString::fromUTF8("Deleted " + name));
+                }
+                catch (const std::exception& e)
+                {
+                    profile_status_->setText(Wt::WString::fromUTF8(e.what()));
+                }
+                refresh_profiles();
+                delete_profile_button_->setDisabled(profile_box_->currentIndex() <= 0);
+            }
+            removeChild(box);
+        });
+    box->show();
+}
+
+void goby::apps::zeromq::LiaisonMap::save_profile(const std::string& browser_json,
+                                                  const std::string& name)
+{
+    auto browser = view_from_json(browser_json);
+    if (!profiles_ || !browser || !MapProfiles::valid_name(name))
+        return;
+
+    // the session's own settings, not the browser's copies of them
+    protobuf::MapView view = *browser;
+    view.clear_follow();
+    view.clear_trail_seconds();
+    view.clear_show_age();
+    view.clear_show_depth();
+    view.clear_vehicle();
+    if (!std::isfinite(view.lat()) || !std::isfinite(view.lon()))
+    {
+        view.clear_lat();
+        view.clear_lon();
+    }
+    view.MergeFrom(session_view());
+
+    try
+    {
+        profiles_->save(name, view);
+        profile_status_->setText(Wt::WString::fromUTF8("Saved " + name));
+    }
+    catch (const std::exception& e)
+    {
+        profile_status_->setText(Wt::WString::fromUTF8(e.what()));
+        return;
+    }
+    refresh_profiles();
+    profile_box_->setCurrentIndex(std::max(0, profile_box_->findText(Wt::WString::fromUTF8(name))));
+    delete_profile_button_->setDisabled(profile_box_->currentIndex() <= 0);
+}
+
+void goby::apps::zeromq::LiaisonMap::restore_view(const std::string& json)
+{
+    if (view_restored_)
+        return;
+    view_restored_ = true;
+    if (json.empty())
+        return;
+
+    // only what the server keeps: the browser restores its own parts itself
+    if (auto saved = view_from_json(json))
+    {
+        protobuf::MapView view = session_view();
+        view.MergeFrom(*saved);
+        apply_view(view, false);
+    }
+}
+
+void goby::apps::zeromq::LiaisonMap::apply_view(const protobuf::MapView& given, bool browser_parts)
+{
+    auto view = configured_view(map_cfg_);
+    view.MergeFrom(given);
+
+    set_show_age(view.show_age());
+    if (age_box_)
+        age_box_->setChecked(show_age_);
+    set_show_depth(view.show_depth());
+    if (depth_box_)
+        depth_box_->setChecked(show_depth_);
+    trail_step_ = nearest_trail_step(view.trail_seconds());
+    if (trail_slider_)
+        trail_slider_->setValue(trail_step_);
+    if (trail_text_)
+        set_trail(trail_step_);
+
+    vehicle_overrides_.clear();
+    for (const auto& vehicle : view.vehicle()) vehicle_overrides_[vehicle.name()] = vehicle;
+    for (auto& [name, vehicle] : vehicles_) restyle(name);
+
+    if (browser_parts && map_)
+    {
+        protobuf::MapView browser;
+        if (view.has_base_layer())
+            browser.set_base_layer(view.base_layer());
+        *browser.mutable_overlay() = view.overlay();
+        // following pans to the vehicle instead
+        if (view.follow().empty())
+        {
+            browser.set_lat(view.lat());
+            browser.set_lon(view.lon());
+        }
+        browser.set_zoom(view.zoom());
+        browser.set_map_height(view.map_height());
+        browser.set_map_expanded(view.map_expanded());
+        const auto json = Wt::WWebWidget::jsStringLiteral(view_to_json(browser));
+        Wt::WApplication::instance()->doJavaScript("{var P=" + map_panel_->jsRef() +
+                                                   ";if(P&&P.gobyView)P.gobyView(JSON.parse(" +
+                                                   json + "));}");
+        run_map_js("m.gobyApplyView(JSON.parse(" + json + "));");
+    }
+
+    set_following(view.follow());
+    store_session_view();
+}
+
+goby::apps::zeromq::protobuf::MapView goby::apps::zeromq::LiaisonMap::session_view() const
+{
+    protobuf::MapView view;
+    view.set_follow(followed_);
+    view.set_trail_seconds(trail_seconds());
+    view.set_show_age(show_age_);
+    view.set_show_depth(show_depth_);
+    for (const auto& [name, vehicle] : vehicle_overrides_) *view.add_vehicle() = vehicle;
+    return view;
+}
+
+void goby::apps::zeromq::LiaisonMap::store_session_view()
+{
+    // until then this would replace the browser's saved view with the configured one
+    if (!view_restored_)
+        return;
+    Wt::WApplication::instance()->doJavaScript(
+        "try{localStorage.setItem('goby-liaison-map-view'," +
+        Wt::WWebWidget::jsStringLiteral(view_to_json(session_view())) + ");}catch(e){}");
+}
