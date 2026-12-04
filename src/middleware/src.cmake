@@ -40,6 +40,7 @@ set(MIDDLEWARE_SRC
   middleware/log/log_entry.cpp
   middleware/log/hierarchical/writer.cpp
   middleware/log/cf_metadata.cpp
+  middleware/log/time_shift.cpp
   middleware/log/rules.cpp
   middleware/frontseat/interface.cpp
   ${MIDDLEWARE_PROTO_SRCS} ${MIDDLEWARE_PROTO_HDRS} 

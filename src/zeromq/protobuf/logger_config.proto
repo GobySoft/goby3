@@ -4,6 +4,7 @@ import "goby/zeromq/protobuf/interprocess_config.proto";
 import "dccl/option_extensions.proto";
 import "goby/protobuf/option_extensions.proto";
 import "goby/middleware/protobuf/log_rules.proto";
+import "goby/middleware/protobuf/log_convert_tool_config.proto";
 
 package goby.apps.zeromq.protobuf;
 
@@ -110,6 +111,35 @@ message PlaybackConfig
         default = "goby::(terminate|health|logger)::request",
         (goby.field).description =
             "Groups that are not played back, even if they match group_regex. The default omits the requests that running applications act on."
+    ];
+
+    message GroupMap
+    {
+        required string regex = 1;
+        required string format = 2 [
+            (goby.field).description =
+                "Group to publish on, in which $& is the recorded group and $1 the first capture of 'regex'"
+        ];
+    }
+    repeated GroupMap group_map = 23 [
+        (goby.field).description =
+            "Publish entries whose group matches 'regex' on another group. The first that matches is used."
+    ];
+
+    optional bool shift_time = 30 [
+        default = false,
+        (goby.field).description =
+            "Move the times within PROTOBUF and DCCL messages by the time from the start of the log to the start of playback, so that they read as if recorded now. A time is a field with a unit of time and the CF standard name 'time', or the cf time_field of its message."
+    ];
+    repeated goby.apps.middleware.protobuf.LogConvertToolConfig
+        .CFMessageOverride cf_message = 31 [
+        (goby.field).description =
+            "For shift_time: CF metadata for a message type, added to (and overriding) its (goby.msg).cf option"
+    ];
+    repeated goby.apps.middleware.protobuf.LogConvertToolConfig
+        .CFVariableOverride cf_variable = 32 [
+        (goby.field).description =
+            "For shift_time: units and CF metadata for a field, e.g. to mark a time in a message that cannot be changed"
     ];
 
     repeated string load_shared_library = 40

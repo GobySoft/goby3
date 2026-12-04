@@ -9,6 +9,7 @@ add_subdirectory(log_rules)
 add_subdirectory(log_convert)
 add_subdirectory(log_hierarchical)
 add_subdirectory(log_cf_metadata)
+add_subdirectory(log_time_shift)
 
 if(enable_hdf5)
   add_subdirectory(hdf5)
