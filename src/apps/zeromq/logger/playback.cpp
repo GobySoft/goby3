@@ -49,10 +49,13 @@ class Playback : public goby::zeromq::SingleThreadApplication<protobuf::Playback
                           goby::time::convert_duration<goby::time::SystemClock::duration>(
                               cfg().playback_start_delay_with_units())),
           group_regex_(cfg().group_regex()),
+          omit_group_regex_(cfg().omit_group_regex()),
           internal_group_regex_("goby::zeromq::_internal_.*")
     {
         for (auto filter : cfg().type_filter())
             type_regex_.insert(std::make_pair(filter.scheme(), filter.regex()));
+        for (auto filter : cfg().omit_type_filter())
+            omit_type_regex_.insert(std::make_pair(filter.scheme(), filter.regex()));
 
         for (const auto& lib : cfg().load_shared_library())
         {
@@ -78,7 +81,7 @@ class Playback : public goby::zeromq::SingleThreadApplication<protobuf::Playback
                          cfg().start_from_offset_with_units());
 
         // skip to desired start
-        while (next_log_entry_.timestamp() < log_start_) read_next_entry();
+        while (!do_quit_ && next_log_entry_.timestamp() < log_start_) read_next_entry();
     }
 
     ~Playback() override
@@ -118,22 +121,30 @@ class Playback : public goby::zeromq::SingleThreadApplication<protobuf::Playback
 
     void read_next_entry()
     {
-        try
+        for (;;)
         {
-            next_log_entry_.parse(&f_in_, log_context_);
-        }
-        catch (goby::middleware::log::LogException& e)
-        {
-            glog.is_warn() && glog << "Exception processing input log (will attempt to continue): "
-                                   << e.what() << std::endl;
-        }
-        catch (std::exception& e)
-        {
-            if (!f_in_.eof())
-                glog.is_warn() && glog << "Error processing input log: " << e.what() << std::endl;
-            else
-                glog.is_verbose() && glog << "Reached EOF" << std::endl;
-            do_quit_ = true;
+            try
+            {
+                next_log_entry_.parse(&f_in_, log_context_);
+                return;
+            }
+            catch (goby::middleware::log::LogException& e)
+            {
+                // next_log_entry_ is now partly overwritten, so it must not be published
+                glog.is_warn() &&
+                    glog << "Exception processing input log (will attempt to continue): "
+                         << e.what() << std::endl;
+            }
+            catch (std::exception& e)
+            {
+                if (!f_in_.eof())
+                    glog.is_warn() && glog << "Error processing input log: " << e.what()
+                                           << std::endl;
+                else
+                    glog.is_verbose() && glog << "Reached EOF" << std::endl;
+                do_quit_ = true;
+                return;
+            }
         }
     }
 
@@ -153,6 +164,7 @@ class Playback : public goby::zeromq::SingleThreadApplication<protobuf::Playback
     {
         std::string group = next_log_entry_.group();
         bool internal_group_is_filtered = std::regex_match(group, internal_group_regex_);
+        bool group_is_omitted = std::regex_match(group, omit_group_regex_);
 
         // check regex and type_filters
         bool group_is_filtered = true;
@@ -175,7 +187,16 @@ class Playback : public goby::zeromq::SingleThreadApplication<protobuf::Playback
             type_is_filtered = false;
         }
 
-        return internal_group_is_filtered || group_is_filtered || type_is_filtered;
+        bool type_is_omitted = false;
+        auto omit_p = omit_type_regex_.equal_range(next_log_entry_.scheme());
+        for (auto it = omit_p.first; it != omit_p.second; ++it)
+        {
+            if (std::regex_match(next_log_entry_.type(), it->second))
+                type_is_omitted = true;
+        }
+
+        return internal_group_is_filtered || group_is_omitted || group_is_filtered ||
+               type_is_filtered || type_is_omitted;
     }
 
   private:
@@ -194,8 +215,10 @@ class Playback : public goby::zeromq::SingleThreadApplication<protobuf::Playback
     goby::time::SystemClock::time_point playback_start_;
 
     std::regex group_regex_;
+    std::regex omit_group_regex_;
     std::regex internal_group_regex_;
     std::multimap<int, std::regex> type_regex_;
+    std::multimap<int, std::regex> omit_type_regex_;
 
     bool do_quit_{false};
 };
