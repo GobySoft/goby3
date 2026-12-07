@@ -57,6 +57,8 @@ class Playback : public goby::zeromq::SingleThreadApplication<protobuf::Playback
     {
         for (auto filter : cfg().type_filter())
             type_regex_.insert(std::make_pair(filter.scheme(), filter.regex()));
+        for (auto filter : cfg().omit_type_filter())
+            omit_type_regex_.insert(std::make_pair(filter.scheme(), filter.regex()));
 
         for (const auto& map : cfg().group_map())
             group_maps_.emplace_back(std::regex(map.regex()), map.format());
@@ -246,8 +248,16 @@ class Playback : public goby::zeromq::SingleThreadApplication<protobuf::Playback
             type_is_filtered = false;
         }
 
+        bool type_is_omitted = false;
+        auto omit_p = omit_type_regex_.equal_range(next_log_entry_.scheme());
+        for (auto it = omit_p.first; it != omit_p.second; ++it)
+        {
+            if (std::regex_match(next_log_entry_.type(), it->second))
+                type_is_omitted = true;
+        }
+
         return internal_group_is_filtered || group_is_omitted || group_is_filtered ||
-               type_is_filtered;
+               type_is_filtered || type_is_omitted;
     }
 
   private:
@@ -269,6 +279,7 @@ class Playback : public goby::zeromq::SingleThreadApplication<protobuf::Playback
     std::regex omit_group_regex_;
     std::regex internal_group_regex_;
     std::multimap<int, std::regex> type_regex_;
+    std::multimap<int, std::regex> omit_type_regex_;
     std::vector<std::pair<std::regex, std::string>> group_maps_;
 
     goby::middleware::log::TimeShifter time_shifter_;

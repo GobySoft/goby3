@@ -382,7 +382,7 @@ You can adjust the playback rate to be faster than real time by setting `--rate=
 
 You can filter the variables to publish to choose only a few groups and or types by using the `--group_regex` and/or `--type_filter` parameters.
 
-Groups matching `--omit_group_regex` are never played back. By default these are the requests that running applications act on (`goby::terminate::request`, `goby::health::request` and `goby::logger::request`), so that a log holding a recorded shutdown does not stop the applications it is played back to.
+Groups matching `--omit_group_regex` are never played back. By default these are the requests that running applications act on (`goby::terminate::request`, `goby::health::request` and `goby::logger::request`), so that a log holding a recorded shutdown does not stop the applications it is played back to. Likewise, types matching an `--omit_type_filter` (a `scheme` and a type `regex`, e.g. `--omit_type_filter 'scheme: 1 regex: "goby.middleware.protobuf.Waypoint"'`) are never played back.
 
 Finally, if you didn't load the Protobuf messages when you ran `goby_logger` then you need to provide them to `goby_playback` using `--load_shared_library`.
 

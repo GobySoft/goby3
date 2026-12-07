@@ -112,6 +112,10 @@ message PlaybackConfig
         (goby.field).description =
             "Groups that are not played back, even if they match group_regex. The default omits the requests that running applications act on."
     ];
+    repeated TypeFilter omit_type_filter = 24 [
+        (goby.field).description =
+            "Types that are not played back, even if they match type_filter: each omits the types of its scheme that match its regex."
+    ];
 
     message GroupMap
     {
