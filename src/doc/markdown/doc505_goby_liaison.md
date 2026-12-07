@@ -202,13 +202,13 @@ Each action is checked when `goby_liaison` starts, by making its messages from e
 
 Each source's `layer` is an entry in the layer control that shows and hides its vehicles, their tracks and ellipses. Symbols follow the type: an arrow for vehicles (a dot without a heading), a hull for ships, a ring for buoys and moorings, and a diamond for targets. `style` rules change the colour or symbol of the vehicles they match, or hide them. Problems with a source, such as a type that is not loaded or a path the message does not have, are shown above the map.
 
-The list below the map shows each vehicle's heading, speed, depth, latitude and longitude, and the age of its last position, plus its pitch, roll, altitude and local x and y once any vehicle reports them. Click a row to centre on that vehicle, or choose it under Follow to keep it centred (dragging the map stops following). Vehicles that have not reported for `stale_timeout_seconds` are faded and show their age beside their name; Show age does this for every vehicle. The Trail slider sets how far back each track is drawn, from Off through 30 s to 2 h, or All; points age out of the trail even when a vehicle stops reporting. Show depth adds a gauge beside each vehicle below the surface: the surface at the top, 5000 m at the bottom on a log scale, with ticks at 10, 100 and 1000 m.
+The list below the map shows each vehicle's heading, speed, depth, latitude and longitude, and the age of its last position, plus its pitch, roll, altitude and local x and y once any vehicle reports them. Click a row to centre on that vehicle, or choose it under Follow to keep it centred (dragging the map stops following). Vehicles that have not reported for `stale_timeout_seconds` are faded and show their age beside their name. The Trail slider sets how far back each track is drawn, from Off through 30 s to 2 h, or All; points age out of the trail even when a vehicle stops reporting. A vehicle's depth gauge has the surface at the top, 5000 m at the bottom on a log scale, with ticks at 10, 100 and 1000 m.
 
 `goby_liaison` keeps the positions it receives from when it starts, each track point for `history_seconds`, so a page opened later shows the tracks from before it and every browser shows the same vehicles and tracks. Clear tracks clears this browser's view only; reloading the page shows the kept tracks again.
 
-Vehicles opens a dialog listing each vehicle, to show or hide it (with its track, ellipse and the features it owns), turn its trail off, or change its colour or symbol. Age and Depth choose whether its label shows the age and whether it has a depth gauge: On, Off, or Auto, which follows Show age and Show depth and also turns each on, until the page is reloaded, once the vehicle has gone 10 s without a position or dived below 1 m (both set at the foot of the dialog). Reset returns a vehicle to its configured style.
+Vehicles opens a dialog listing each vehicle, to show or hide it (with its track, ellipse and the features it owns), turn its trail off, or change its colour or symbol. Age and Depth choose whether its label shows the age and whether it has a depth gauge: On, Off, or Auto, which turns each on, until the page is reloaded, once the vehicle has gone 10 s without a position or dived below 1 m (both set at the foot of the dialog). Reset returns a vehicle to its configured style.
 
-Each browser keeps its own view, so a reload restores it: the layers, the map's height, Follow, Trail, Show age, Show depth, the vehicles' styles and the Auto thresholds. Save profile saves this view, with the map's centre and zoom, under a name, and any browser can then choose it under Profile (choosing it again re-applies it). Default returns to the configuration. Profiles are kept in `$HOME/.goby/liaison/map_profiles.db`, shared by every `goby_liaison` run by that user on the machine.
+Each browser keeps its own view, so a reload restores it: the layers, the map's height, Follow, Trail, the vehicles' styles and the Auto thresholds. Save profile saves this view, with the map's centre and zoom, under a name, and any browser can then choose it under Profile (choosing it again re-applies it). Default returns to the configuration. Profiles are kept in `$HOME/.goby/liaison/map_profiles.db`, shared by every `goby_liaison` run by that user on the machine.
 
 Drag the bar under the map to change its height, which the browser remembers. Expand fits the map to the window below the controls (Restore returns it to the dragged height), and Full screen fills the screen with the map and its controls (Esc leaves).
 
@@ -236,8 +236,8 @@ Add ENC uploads an S-57 electronic navigational chart: a cell's `.000` file, or 
 	- history_seconds: How long each track point is kept. 0 or negative keeps up to `track_length` points however old. Defaults to 7200.
 	- track_min_move_meters: Minimum movement before a new track point is added. Defaults to 1.
 	- stale_timeout_seconds: Defaults to 60.
-	- show_age: Start with Show age checked. Defaults to false.
-	- show_depth: Start with Show depth checked. Defaults to false.
+	- show_age: Start every vehicle's Age at On. Defaults to false.
+	- show_depth: Start the Depth of every vehicle except surface vessels at On. Defaults to false.
 	- trail_seconds: Initial Trail, rounded to the slider's nearest step; 0 for none, negative for every kept point. Defaults to 600.
 	- tile_layer: The layers offered in the layer control, replacing the default layers:
 		+ name: Label in the layer control. Defaults to the URL's host.

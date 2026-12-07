@@ -27,6 +27,7 @@
 
 #define BOOST_TEST_MODULE liaison_map_view_test
 #include <boost/test/included/unit_test.hpp>
+#include <google/protobuf/text_format.h>
 
 #include <filesystem>
 
@@ -54,7 +55,6 @@ MapView survey_view()
     view.set_map_height(800);
     view.set_follow("usv");
     view.set_trail_seconds(-1);
-    view.set_show_depth(true);
     auto* ferry = view.add_vehicle();
     ferry->set_name("ferry");
     ferry->set_colour("#ff0000");
@@ -67,6 +67,16 @@ MapView survey_view()
     view.set_age_auto_seconds(30);
     view.set_depth_auto_meters(2.5);
     return view;
+}
+
+// Profiles are stored as TextFormat, so the names of removed fields are reserved: a profile that
+// still carries one loads, with the field skipped.
+BOOST_AUTO_TEST_CASE(removed_fields_skipped)
+{
+    MapView view;
+    BOOST_REQUIRE(google::protobuf::TextFormat::ParseFromString(
+        "trail_seconds: 60 show_age: true show_depth: false", &view));
+    BOOST_CHECK_EQUAL(view.trail_seconds(), 60);
 }
 
 // a fresh database file per test, removed afterwards
@@ -125,7 +135,6 @@ BOOST_AUTO_TEST_CASE(configured)
     cfg.set_initial_lon(20);
     cfg.set_initial_zoom(8);
     cfg.set_trail_seconds(60);
-    cfg.set_show_age(true);
     cfg.set_map_fill_window(true);
 
     const auto view = configured_view(cfg);
@@ -133,8 +142,6 @@ BOOST_AUTO_TEST_CASE(configured)
     BOOST_CHECK_EQUAL(view.lon(), 20);
     BOOST_CHECK_EQUAL(view.zoom(), 8);
     BOOST_CHECK_EQUAL(view.trail_seconds(), 60);
-    BOOST_CHECK(view.show_age());
-    BOOST_CHECK(!view.show_depth());
     BOOST_CHECK_EQUAL(view.map_height(), cfg.map_height());
     BOOST_CHECK(view.map_expanded());
     BOOST_CHECK(view.has_follow() && view.follow().empty());

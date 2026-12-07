@@ -534,8 +534,8 @@ message ProtobufMapConfig
     optional bool show_age = 23 [
         default = false,
         (goby.field).description =
-            "Show the time since each vehicle's last position beside its name "
-            "on the map, not only once it is stale. The Show age box toggles it"
+            "Start every vehicle's Age at On in the Vehicles dialog, so its label "
+            "shows the time since its last position, not only once it is stale"
     ];
     optional int32 trail_seconds = 24 [
         default = 600,
@@ -547,8 +547,9 @@ message ProtobufMapConfig
     optional bool show_depth = 25 [
         default = false,
         (goby.field).description =
-            "Show a depth gauge beside each vehicle with a depth: surface at the top, "
-            "5000 m at the bottom on a log scale. The Show depth box toggles it"
+            "Start the Depth of every vehicle except surface vessels at On in the "
+            "Vehicles dialog, so it has a depth gauge: surface at the top, 5000 m "
+            "at the bottom on a log scale"
     ];
     optional string enc_dir = 26
         [(goby.field).description =

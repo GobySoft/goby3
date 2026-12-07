@@ -177,8 +177,6 @@ goby::apps::zeromq::configured_view(const protobuf::ProtobufMapConfig& cfg)
     view.set_map_expanded(cfg.map_fill_window());
     view.set_follow("");
     view.set_trail_seconds(cfg.trail_seconds());
-    view.set_show_age(cfg.show_age());
-    view.set_show_depth(cfg.show_depth());
     view.set_age_auto_seconds(10);
     view.set_depth_auto_meters(1);
     return view;

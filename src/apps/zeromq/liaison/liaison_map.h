@@ -52,7 +52,6 @@
 
 namespace Wt
 {
-class WCheckBox;
 class WComboBox;
 class WFileResource;
 class WFileUpload;
@@ -196,8 +195,6 @@ class LiaisonMap : public goby::zeromq::LiaisonContainer
     void set_following(const std::string& name);
     void toggle_pause();
     void set_trail(int step);
-    void set_show_age(bool show);
-    void set_show_depth(bool show);
     int trail_seconds() const;
 
   private:
@@ -214,8 +211,6 @@ class LiaisonMap : public goby::zeromq::LiaisonContainer
     bool focused_{false};
     bool paused_{false};
     bool fitted_{false};
-    bool show_age_;
-    bool show_depth_;
     double age_auto_seconds_{10};
     double depth_auto_meters_{1};
     int trail_step_;
@@ -251,8 +246,6 @@ class LiaisonMap : public goby::zeromq::LiaisonContainer
     Wt::WPushButton* pause_button_{nullptr};
     Wt::WText* trail_text_{nullptr};
     Wt::WSlider* trail_slider_{nullptr};
-    Wt::WCheckBox* age_box_{nullptr};
-    Wt::WCheckBox* depth_box_{nullptr};
     // set when a vehicle is hidden or shown, which hides or shows the features it owns
     bool redraw_features_{false};
     std::map<std::string, protobuf::MapView::Vehicle> vehicle_overrides_;

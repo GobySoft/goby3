@@ -48,8 +48,8 @@ message MapView
     // kept by the server for the session
     optional string follow = 10;
     optional int32 trail_seconds = 11;
-    optional bool show_age = 12;
-    optional bool show_depth = 13;
+    reserved 12, 13;
+    reserved "show_age", "show_depth";
 
     // Auto shows a vehicle's age once it goes this long without a position, and
     // its depth gauge once it is deeper than this; each stays shown from then
@@ -72,7 +72,6 @@ message MapView
         optional ProtobufMapConfig.Style.Symbol symbol = 3;
         optional bool hidden = 4;
         optional bool trail = 5;
-        // Show age and Show depth turn on every vehicle in AUTO
         optional Display age = 6;
         optional Display depth = 7;
     }

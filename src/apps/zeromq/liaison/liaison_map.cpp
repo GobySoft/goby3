@@ -356,8 +356,6 @@ goby::apps::zeromq::LiaisonMap::LiaisonMap(const protobuf::LiaisonConfig& cfg,
     : map_cfg_(cfg.pb_map_config()),
       store_(std::move(store)),
       update_freq_(cfg.update_freq()),
-      show_age_(map_cfg_.show_age()),
-      show_depth_(map_cfg_.show_depth()),
       trail_step_(nearest_trail_step(map_cfg_.trail_seconds())),
       extra_columns_(map_column_headers(map_cfg_)),
       enc_dir_(enc::directory(map_cfg_)),
@@ -584,16 +582,6 @@ void goby::apps::zeromq::LiaisonMap::create_controls(Wt::WContainerWidget* paren
     pause_button_ = controls->addNew<Wt::WPushButton>("Pause");
     pause_button_->addStyleClass("map-pause");
     pause_button_->clicked().connect([this]() { toggle_pause(); });
-
-    age_box_ = controls->addNew<Wt::WCheckBox>("Show age");
-    age_box_->addStyleClass("map-show-age");
-    age_box_->setChecked(show_age_);
-    age_box_->changed().connect([this]() { set_show_age(age_box_->isChecked()); });
-
-    depth_box_ = controls->addNew<Wt::WCheckBox>("Show depth");
-    depth_box_->addStyleClass("map-show-depth");
-    depth_box_->setChecked(show_depth_);
-    depth_box_->changed().connect([this]() { set_show_depth(depth_box_->isChecked()); });
 
     // handled in the browser, which keeps the height (see map_size_js)
     expand_button_ = controls->addNew<Wt::WPushButton>("Expand");
@@ -1137,7 +1125,7 @@ bool goby::apps::zeromq::LiaisonMap::age_shown(const Vehicle& vehicle) const
         case protobuf::MapView::OFF: return false;
         case protobuf::MapView::AUTO: break;
     }
-    return show_age_ || vehicle.stale || vehicle.age_latched;
+    return vehicle.stale || vehicle.age_latched;
 }
 
 bool goby::apps::zeromq::LiaisonMap::depth_shown(const Vehicle& vehicle) const
@@ -1150,7 +1138,7 @@ bool goby::apps::zeromq::LiaisonMap::depth_shown(const Vehicle& vehicle) const
         case protobuf::MapView::OFF: return false;
         case protobuf::MapView::AUTO: break;
     }
-    return (show_depth_ && has_depth_gauge(vehicle.fix)) || vehicle.depth_latched;
+    return vehicle.depth_latched;
 }
 
 void goby::apps::zeromq::LiaisonMap::show_age_and_depth(const std::string& name, Vehicle& vehicle)
@@ -1365,7 +1353,9 @@ void goby::apps::zeromq::LiaisonMap::apply_style(Vehicle& vehicle)
     }
 
     bool trail = true;
-    auto age_mode = protobuf::MapView::AUTO, depth_mode = protobuf::MapView::AUTO;
+    auto age_mode = map_cfg_.show_age() ? protobuf::MapView::ON : protobuf::MapView::AUTO;
+    auto depth_mode = map_cfg_.show_depth() && has_depth_gauge(fix) ? protobuf::MapView::ON
+                                                                    : protobuf::MapView::AUTO;
     auto override = vehicle_overrides_.find(fix.name);
     if (override != vehicle_overrides_.end())
     {
@@ -1547,20 +1537,6 @@ void goby::apps::zeromq::LiaisonMap::set_trail(int step)
     trail_text_->setText(trail_label(trail_seconds()));
     if (map_)
         run_map_js("m.gobyTrail(" + std::to_string(trail_seconds()) + ",true);");
-    store_session_view();
-}
-
-void goby::apps::zeromq::LiaisonMap::set_show_age(bool show)
-{
-    show_age_ = show;
-    for (auto& [name, vehicle] : vehicles_) show_age_and_depth(name, vehicle);
-    store_session_view();
-}
-
-void goby::apps::zeromq::LiaisonMap::set_show_depth(bool show)
-{
-    show_depth_ = show;
-    for (auto& [name, vehicle] : vehicles_) show_age_and_depth(name, vehicle);
     store_session_view();
 }
 
@@ -1927,8 +1903,6 @@ void goby::apps::zeromq::LiaisonMap::save_profile(const std::string& browser_jso
     protobuf::MapView view = *browser;
     view.clear_follow();
     view.clear_trail_seconds();
-    view.clear_show_age();
-    view.clear_show_depth();
     view.clear_vehicle();
     if (!std::isfinite(view.lat()) || !std::isfinite(view.lon()))
     {
@@ -1978,12 +1952,6 @@ void goby::apps::zeromq::LiaisonMap::apply_view(const protobuf::MapView& given, 
         age_auto_seconds_ = view.age_auto_seconds();
     if (view.depth_auto_meters() > 0)
         depth_auto_meters_ = view.depth_auto_meters();
-    set_show_age(view.show_age());
-    if (age_box_)
-        age_box_->setChecked(show_age_);
-    set_show_depth(view.show_depth());
-    if (depth_box_)
-        depth_box_->setChecked(show_depth_);
     trail_step_ = nearest_trail_step(view.trail_seconds());
     if (trail_slider_)
         trail_slider_->setValue(trail_step_);
@@ -2025,8 +1993,6 @@ goby::apps::zeromq::protobuf::MapView goby::apps::zeromq::LiaisonMap::session_vi
     protobuf::MapView view;
     view.set_follow(followed_);
     view.set_trail_seconds(trail_seconds());
-    view.set_show_age(show_age_);
-    view.set_show_depth(show_depth_);
     view.set_age_auto_seconds(age_auto_seconds_);
     view.set_depth_auto_meters(depth_auto_meters_);
     for (const auto& [name, vehicle] : vehicle_overrides_) *view.add_vehicle() = vehicle;
