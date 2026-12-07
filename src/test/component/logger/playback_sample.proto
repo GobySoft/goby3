@@ -1,0 +1,22 @@
+syntax = "proto2";
+import "dccl/option_extensions.proto";
+import "goby/protobuf/option_extensions.proto";
+
+package goby.test.zeromq.protobuf;
+
+// DCCL message with a time, for the goby_playback shift_time test
+message PlaybackSample
+{
+    option (dccl.msg) = {
+        id: 402
+        max_bytes: 16
+        codec_version: 4
+        unit_system: "si"
+    };
+
+    required double time = 1 [
+        (dccl.field) = { min: 0 max: 4e9 precision: 1 udunits: "s" },
+        (goby.field).cf.standard_name = "time"
+    ];
+    required int32 value = 2 [(dccl.field) = { min: 0 max: 1000 }];
+}

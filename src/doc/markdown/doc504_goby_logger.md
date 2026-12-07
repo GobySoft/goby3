@@ -385,3 +385,14 @@ You can filter the variables to publish to choose only a few groups and or types
 Groups matching `--omit_group_regex` are never played back. By default these are the requests that running applications act on (`goby::terminate::request`, `goby::health::request` and `goby::logger::request`), so that a log holding a recorded shutdown does not stop the applications it is played back to. Likewise, types matching an `--omit_type_filter` (a `scheme` and a type `regex`, e.g. `--omit_type_filter 'scheme: 1 regex: "goby.middleware.protobuf.Waypoint"'`) are never played back.
 
 Finally, if you didn't load the Protobuf messages when you ran `goby_logger` then you need to provide them to `goby_playback` using `--load_shared_library`.
+
+### Playing back as if live
+
+Applications that compare the times in messages with the clock (an age shown on a display, a position rejected as stale) see a log from last year as last year's data. With `--shift_time`, `goby_playback` moves every time within the PROTOBUF and DCCL messages it publishes by the time from the start of the log to the start of playback, so that each message is as old when it is published as it was when it was logged.
+
+- A time is a numeric field with a unit of time (`(dccl.field).udunits`) and the CF standard name `time` (`(goby.field).cf.standard_name`), or the `time_field` of its message's `(goby.msg).cf` option: the same fields that `goby log convert` writes as times. Fields with a unit of time alone (durations, timeouts) are not moved, nor are times that are unset or zero.
+- `cf_variable` and `cf_message` mark the times in messages that do not have these options, as they do for `goby log convert`, e.g. `cf_variable { type: "foo.Status" field: "header.time" udunits: "microsecond" cf { standard_name: "time" } }`.
+- The offset is the same for the whole log, so at a `rate` other than 1 the times in later messages run ahead of (or behind) the clock.
+- A message whose type is not known (not embedded in the log, nor loaded with `load_shared_library`), or that cannot be encoded again, is published as recorded, with a warning the first time.
+
+`group_map` publishes a recorded group on another group, for example to keep what an application wrote at sea apart from what the same application writes now from the played back inputs: `group_map { regex: "nav::.*" format: "recorded::$&" }` publishes `nav::fix` on `recorded::nav::fix`. `group_regex` and `omit_group_regex` apply to the recorded group.
