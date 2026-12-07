@@ -58,6 +58,22 @@ EntityUpdate status(const std::string& name, const std::string& header, const st
     return u;
 }
 
+EntityUpdate fix_at(const std::string& name, double lat, double lon, double time)
+{
+    auto u = fix(name, lat, lon);
+    u.values[MapAttribute::TIME] = time;
+    return u;
+}
+
+std::vector<double> track_lats(const MapStore& store)
+{
+    std::vector<MapStore::Change> changes;
+    store.changes_since(0, changes);
+    std::vector<double> lats;
+    for (const auto& p : changes.at(0).new_points) lats.push_back(p.lat);
+    return lats;
+}
+
 // roughly 111 m per 0.001 degree of latitude: well over track_min_move_meters
 constexpr double step = 0.001;
 
@@ -289,4 +305,82 @@ BOOST_AUTO_TEST_CASE(mapped_attributes_replace)
     BOOST_CHECK(std::isnan(changes[0].fix.heading));
     BOOST_CHECK_EQUAL(changes[0].fix.depth, 10);
     BOOST_CHECK_EQUAL(changes[0].fix.layer, "Contacts");
+}
+
+// Acomms delivers a vehicle's statuses minutes late and repeats them. A status older than the
+// vehicle's newest position goes into the track at its time, so the track does not double back,
+// and leaves the marker (the fix) on the newest. A session that has already drawn the track learns
+// where the late point goes from `follows`, the seq of the point before it.
+BOOST_AUTO_TEST_CASE(late_status_joins_track_in_time_order)
+{
+    MapStore store(config());
+    const auto t0 = MapStore::Clock::now();
+    store.update(fix_at("auv", 41, -70, 100), t0);
+    store.update(fix_at("auv", 41 + 2 * step, -70, 120), t0 + 20s);
+
+    std::vector<MapStore::Change> changes;
+    const auto seq = store.changes_since(0, changes);
+    BOOST_REQUIRE_EQUAL(changes[0].new_points.size(), 2u);
+    const auto first_seq = changes[0].new_points[0].seq;
+
+    // sent at 110 s, delivered at 130 s
+    BOOST_CHECK(store.update(fix_at("auv", 41 + step, -70, 110), t0 + 30s));
+
+    changes.clear();
+    store.changes_since(seq, changes);
+    BOOST_REQUIRE_EQUAL(changes.size(), 1u);
+    BOOST_CHECK_CLOSE(changes[0].fix.lat, 41 + 2 * step, 1e-9);
+    BOOST_REQUIRE_EQUAL(changes[0].new_points.size(), 1u);
+    const auto& late = changes[0].new_points[0];
+    BOOST_CHECK_CLOSE(late.lat, 41 + step, 1e-9);
+    BOOST_CHECK_EQUAL(late.follows, first_seq);
+    // aged as if it had arrived at 110 s, between its neighbours
+    BOOST_CHECK(late.received == t0 + 10s);
+
+    const std::vector<double> expected{41, 41 + step, 41 + 2 * step};
+    const auto lats = track_lats(store);
+    BOOST_REQUIRE_EQUAL(lats.size(), expected.size());
+    for (std::size_t i = 0; i < lats.size(); ++i) BOOST_CHECK_CLOSE(lats[i], expected[i], 1e-9);
+
+    // a late status older than every kept point goes first, following nothing
+    store.update(fix_at("auv", 41 - step, -70, 90), t0 + 40s);
+    changes.clear();
+    store.changes_since(0, changes);
+    BOOST_CHECK_CLOSE(changes[0].new_points.front().lat, 41 - step, 1e-9);
+    BOOST_CHECK_EQUAL(changes[0].new_points.front().follows, 0u);
+    BOOST_CHECK_EQUAL(changes[0].new_points.back().follows, changes[0].new_points[2].seq);
+}
+
+// A repeated status (same time) adds nothing, late or not, and a late status changes nothing a
+// session would redraw.
+BOOST_AUTO_TEST_CASE(repeated_status_dropped)
+{
+    MapStore store(config());
+    const auto t0 = MapStore::Clock::now();
+    store.update(fix_at("auv", 41, -70, 100), t0);
+    store.update(fix_at("auv", 41 + 2 * step, -70, 120), t0 + 20s);
+    store.update(fix_at("auv", 41 + step, -70, 110), t0 + 30s);
+
+    std::vector<MapStore::Change> changes;
+    const auto seq = store.changes_since(0, changes);
+
+    store.update(fix_at("auv", 41 + step, -70, 110), t0 + 40s);
+    store.update(fix_at("auv", 41, -70, 100), t0 + 40s);
+    store.update(fix_at("auv", 41 + 2 * step, -70, 120), t0 + 40s);
+    changes.clear();
+    store.changes_since(seq, changes);
+    for (const auto& c : changes) BOOST_CHECK(c.new_points.empty());
+    BOOST_CHECK_EQUAL(track_lats(store).size(), 3u);
+}
+
+// Sources without a time keep the arrival order, as before.
+BOOST_AUTO_TEST_CASE(untimed_statuses_in_arrival_order)
+{
+    MapStore store(config());
+    const auto t0 = MapStore::Clock::now();
+    store.update(fix("auv", 41 + 2 * step, -70), t0);
+    store.update(fix("auv", 41, -70), t0 + 1s);
+    const auto lats = track_lats(store);
+    BOOST_REQUIRE_EQUAL(lats.size(), 2u);
+    BOOST_CHECK_CLOSE(lats[1], 41, 1e-9);
 }

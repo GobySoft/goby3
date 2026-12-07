@@ -68,7 +68,8 @@ const std::map<std::string, goby::apps::zeromq::MapAttribute>& known_attributes(
         {"altitude", MapAttribute::ALTITUDE},
         {"ellipse_major", MapAttribute::ELLIPSE_MAJOR},
         {"ellipse_minor", MapAttribute::ELLIPSE_MINOR},
-        {"ellipse_orientation", MapAttribute::ELLIPSE_ORIENTATION}};
+        {"ellipse_orientation", MapAttribute::ELLIPSE_ORIENTATION},
+        {"time", MapAttribute::TIME}};
     return known;
 }
 
@@ -126,6 +127,7 @@ Source goby::apps::zeromq::MapSource::expand(const Config& cfg)
             preset.set_group_regex(
                 exact_regex(std::string(goby::middleware::frontseat::groups::node_status)));
             add_field(preset, "name", "name");
+            add_field(preset, "time", "time");
             add_field(preset, "lat", "global_fix.lat");
             add_field(preset, "lon", "global_fix.lon");
             add_field(preset, "depth", "global_fix.depth");
@@ -143,6 +145,7 @@ Source goby::apps::zeromq::MapSource::expand(const Config& cfg)
         {
             preset.set_type(TimePositionVelocity::descriptor()->full_name());
             preset.set_group_regex(exact_regex(std::string(goby::middleware::groups::gpsd::tpv)));
+            add_field(preset, "time", "time");
             add_field(preset, "lat", "location.lat");
             add_field(preset, "lon", "location.lon");
             add_field(preset, "heading", "track");

@@ -1045,7 +1045,8 @@ void goby::apps::zeromq::LiaisonMap::apply(const MapStore::Change& change)
     apply_style(vehicle);
 
     for (const auto& point : change.new_points)
-        vehicle.unsent_track.push_back({{point.lat, point.lon}, point.received});
+        vehicle.unsent_track.push_back(
+            {{point.lat, point.lon}, point.received, point.seq, point.follows});
     while (vehicle.unsent_track.size() > static_cast<std::size_t>(map_cfg_.track_length()))
         vehicle.unsent_track.pop_front();
 }
@@ -1226,7 +1227,7 @@ std::string goby::apps::zeromq::LiaisonMap::track_js(const std::string& name, Ve
         const auto age_ms =
             std::chrono::duration_cast<std::chrono::milliseconds>(now - it->received).count();
         js << (it == vehicle.unsent_track.begin() ? "" : ",") << "[" << it->position.first << ","
-           << it->position.second << "," << age_ms << "]";
+           << it->position.second << "," << age_ms << "," << it->seq << "," << it->follows << "]";
     }
     js << "]," << map_cfg_.track_length() << "," << trail_seconds() << ","
        << Wt::WWebWidget::jsStringLiteral(vehicle.layer_class) << ");";

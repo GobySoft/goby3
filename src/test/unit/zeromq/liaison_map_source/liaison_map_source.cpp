@@ -113,6 +113,7 @@ BOOST_AUTO_TEST_CASE(node_status_preset)
     EntityUpdate u;
     BOOST_REQUIRE(without_datum.decode(status, u));
     BOOST_CHECK_EQUAL(u.name, "auv0");
+    BOOST_CHECK_CLOSE(value(u, MapAttribute::TIME), 1, 1e-9);
     BOOST_CHECK_CLOSE(value(u, MapAttribute::LAT), 41.6, 1e-9);
     BOOST_CHECK_CLOSE(value(u, MapAttribute::DEPTH), 12.5, 1e-9);
     BOOST_CHECK_CLOSE(value(u, MapAttribute::SPEED), 1.5, 1e-9);
@@ -150,6 +151,10 @@ BOOST_AUTO_TEST_CASE(gpsd_preset)
         message<TimePositionVelocity>("location { lat: 41 lon: -70 } track: 90 speed: 2"), u));
     BOOST_CHECK_EQUAL(u.name, "usv");
     BOOST_CHECK_CLOSE(value(u, MapAttribute::HEADING), 90, 1e-9);
+    BOOST_CHECK(std::isnan(value(u, MapAttribute::TIME)));
+    BOOST_REQUIRE(tpv.decode(
+        message<TimePositionVelocity>("time: 1700000000 location { lat: 41 lon: -70 }"), u));
+    BOOST_CHECK_CLOSE(value(u, MapAttribute::TIME), 1700000000, 1e-9);
 }
 
 // Fields configured on a preset add to it, or replace its field for the same attribute.

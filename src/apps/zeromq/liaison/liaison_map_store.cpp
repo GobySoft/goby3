@@ -22,6 +22,7 @@
 // along with Goby.  If not, see <http://www.gnu.org/licenses/>.
 
 #include <algorithm>  // for max, find
+#include <algorithm>  // for max, min
 #include <cmath>      // for isfinite, cos, sqrt
 #include <cstdlib>    // for abs
 #include <filesystem> // for last_write_time
@@ -65,6 +66,7 @@ bool goby::apps::zeromq::MapStore::update(const EntityUpdate& update, Clock::tim
     };
 
     const double lat = value(MapAttribute::LAT), lon = value(MapAttribute::LON);
+    const double time = value(MapAttribute::TIME);
     const bool position = update.has_position();
     // Leaflet throws on a NaN coordinate, which stops the page applying any later update
     if ((update.values.count(MapAttribute::LAT) || update.values.count(MapAttribute::LON)) &&
@@ -78,6 +80,14 @@ bool goby::apps::zeromq::MapStore::update(const EntityUpdate& update, Clock::tim
     }
 
     auto& vehicle = vehicles_[update.name];
+    // acomms delivers statuses late and repeats them; the marker stays on the newest
+    if (vehicle.has_position && time < vehicle.time)
+    {
+        if (position)
+            insert_late(vehicle, lat, lon, time, received);
+        return true;
+    }
+
     auto& fix = vehicle.fix;
     fix.name = update.name;
     for (const auto& [attribute, v] : update.values)
@@ -97,6 +107,7 @@ bool goby::apps::zeromq::MapStore::update(const EntityUpdate& update, Clock::tim
             case MapAttribute::ELLIPSE_MAJOR: fix.ellipse_major = v; break;
             case MapAttribute::ELLIPSE_MINOR: fix.ellipse_minor = v; break;
             case MapAttribute::ELLIPSE_ORIENTATION: fix.ellipse_orientation = v; break;
+            case MapAttribute::TIME: break;
         }
     }
     if (update.type)
@@ -115,6 +126,8 @@ bool goby::apps::zeromq::MapStore::update(const EntityUpdate& update, Clock::tim
     {
         vehicle.has_position = true;
         vehicle.received = received;
+        if (std::isfinite(time))
+            vehicle.time = time;
     }
     if (!vehicle.has_position)
         return true;
@@ -134,7 +147,7 @@ bool goby::apps::zeromq::MapStore::update(const EntityUpdate& update, Clock::tim
                            distance_meters(vehicle.track.back().lat, vehicle.track.back().lon, lat,
                                            lon) >= track_min_move_meters_;
         if (moved && track_length_ > 0)
-            vehicle.track.push_back({lat, lon, received, vehicle.fix_seq});
+            vehicle.track.push_back({lat, lon, received, vehicle.fix_seq, time});
         trim(vehicle, received);
     }
     return true;
@@ -162,9 +175,24 @@ std::uint64_t goby::apps::zeromq::MapStore::changes_since(std::uint64_t after,
             continue;
 
         Change change{vehicle.fix, vehicle.received, {}};
-        auto first_new = vehicle.track.end();
-        while (first_new != vehicle.track.begin() && std::prev(first_new)->seq > after) --first_new;
-        change.new_points.assign(first_new, vehicle.track.end());
+        // new points are all at the end unless a late one was put in since
+        auto first_new = vehicle.track.begin();
+        if (vehicle.inserted_seq <= after)
+        {
+            first_new = vehicle.track.end();
+            while (first_new != vehicle.track.begin() && std::prev(first_new)->seq > after)
+                --first_new;
+        }
+        std::uint64_t follows = first_new == vehicle.track.begin() ? 0 : std::prev(first_new)->seq;
+        for (auto it = first_new; it != vehicle.track.end(); ++it)
+        {
+            if (it->seq > after)
+            {
+                change.new_points.push_back(*it);
+                change.new_points.back().follows = follows;
+            }
+            follows = it->seq;
+        }
         changes.push_back(std::move(change));
     }
     return seq_;
@@ -259,6 +287,35 @@ std::uint64_t goby::apps::zeromq::MapStore::features_since(std::uint64_t after,
         }
     }
     return seq_;
+}
+
+void goby::apps::zeromq::MapStore::insert_late(Vehicle& vehicle, double lat, double lon,
+                                               double time, Clock::time_point received)
+{
+    if (track_length_ == 0)
+        return;
+
+    auto next = vehicle.track.end();
+    while (next != vehicle.track.begin() && !(std::prev(next)->time <= time)) --next;
+    if (next != vehicle.track.begin())
+    {
+        const auto& before = *std::prev(next);
+        if (before.time == time ||
+            distance_meters(before.lat, before.lon, lat, lon) < track_min_move_meters_)
+            return;
+    }
+
+    // when it would have arrived on time, kept between its neighbours so the trail ages in order
+    auto at = received - std::chrono::duration_cast<Clock::duration>(
+                             std::chrono::duration<double>(vehicle.time - time));
+    if (next != vehicle.track.end())
+        at = std::min(at, next->received);
+    if (next != vehicle.track.begin())
+        at = std::max(at, std::prev(next)->received);
+
+    vehicle.fix_seq = vehicle.inserted_seq = ++seq_;
+    vehicle.track.insert(next, {lat, lon, at, seq_, time});
+    trim(vehicle, received);
 }
 
 void goby::apps::zeromq::MapStore::trim(Vehicle& vehicle, Clock::time_point now)

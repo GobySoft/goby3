@@ -194,7 +194,8 @@
                 t.setLatLngs(t.all.slice(i).map(function (q) { return q.ll; }));
             }
         };
-        // points: [lat, lon, age in ms]; N: most points kept; cls: the vehicle's layer class
+        // points: [lat, lon, age in ms, seq, seq of the point it follows (0: none)];
+        // N: most points kept; cls: the vehicle's layer class
         m.gobyTrack = function (name, colour, points, N, S, cls) {
             var t = m.gobyTracks[name];
             if (!t) {
@@ -207,9 +208,15 @@
                 t.all = [];
             }
             var now = Date.now();
-            t.all = t.all
-                .concat(points.map(function (q) { return { ll: L.latLng(q[0], q[1]), t: now - q[2] }; }))
-                .slice(-N);
+            points.forEach(function (q) {
+                var i = t.all.length;
+                while (i > 0 && t.all[i - 1].seq !== q[4])
+                    --i;
+                // a late status whose predecessor is no longer kept is older than every kept point
+                t.all.splice(i, 0, { ll: L.latLng(q[0], q[1]), t: now - q[2], seq: q[3] });
+            });
+            if (t.all.length > N)
+                t.all = t.all.slice(-N);
             m.gobyShow(t, S, true);
         };
         m.gobyTrail = function (S, force) {

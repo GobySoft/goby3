@@ -86,7 +86,8 @@ enum class MapAttribute
     ALTITUDE,
     ELLIPSE_MAJOR,
     ELLIPSE_MINOR,
-    ELLIPSE_ORIENTATION
+    ELLIPSE_ORIENTATION,
+    TIME
 };
 
 /// What one message says about one vehicle: only the attributes its source maps
@@ -120,6 +121,10 @@ class MapStore
         double lon;
         Clock::time_point received;
         std::uint64_t seq;
+        // seconds since 1970, NaN if the source gives none
+        double time{NAN};
+        // in a Change: seq of the point before it in the track (0: none), where a late one goes
+        std::uint64_t follows{0};
     };
 
     struct Change
@@ -134,7 +139,8 @@ class MapStore
 
     /// Merges the update into its vehicle. An update with a position moves the vehicle and may add
     /// a track point; one without only changes the attributes it maps, and is kept until the
-    /// vehicle's first position.
+    /// vehicle's first position. An update with a time older than the vehicle's newest position
+    /// only adds its position to the track, in time order.
     /// \return false if the update was ignored (an invalid position)
     bool update(const EntityUpdate& update, Clock::time_point received = Clock::now());
 
@@ -172,8 +178,14 @@ class MapStore
         Clock::time_point received;
         std::uint64_t fix_seq{0};
         std::deque<TrackPoint> track;
+        // of the newest position
+        double time{NAN};
+        // of the last point put anywhere but the end of the track
+        std::uint64_t inserted_seq{0};
     };
 
+    void insert_late(Vehicle& vehicle, double lat, double lon, double time,
+                     Clock::time_point received);
     void trim(Vehicle& vehicle, Clock::time_point now);
 
     struct FeatureRecord
