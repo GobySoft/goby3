@@ -2,6 +2,10 @@
 
 ## Version 3.9.0
 
+### Middleware
+
+- The shared libraries' SONAME is now `3.9` (`libgoby.so.3.9`; Debian packages `libgoby3.9`, `libgoby-moos3.9`, `libgoby-zenoh3.9`), as `goby_playback`'s configuration in `libgoby_zeromq` changed: programs built against 3.8 need a rebuild ([#542](https://github.com/GobySoft/goby3/pull/542)).
+
 ### Bugs
 
 - Fixed pAcommsHandler's `MOVE_LISTEN_DRIVER_TO_PRIMARY` never restarting the old primary driver after an `ACOMMS_DRIVER_RESET` (or driver failure), so the swapped-out modem stopped listening and a second swap could not bring it back ([#536](https://github.com/GobySoft/goby3/pull/536)).
