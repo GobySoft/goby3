@@ -85,7 +85,8 @@ bool has_configuration_property(const std::string& name)
 
 // GEBCO covers the world, coarsely; the NOAA chart overlay is transparent outside its coverage,
 // so together they give a chart in US waters and bathymetry everywhere else
-google::protobuf::RepeatedPtrField<TileLayer> default_tile_layers()
+google::protobuf::RepeatedPtrField<TileLayer>
+default_tile_layers(goby::apps::zeromq::protobuf::ProtobufMapConfig::DepthUnits noaa_units)
 {
     google::protobuf::RepeatedPtrField<TileLayer> layers;
 
@@ -114,13 +115,24 @@ google::protobuf::RepeatedPtrField<TileLayer> default_tile_layers()
     const std::string noaa_attribution =
         "Chart: <a href=\"https://nauticalcharts.noaa.gov\">NOAA Office of Coast Survey</a>, "
         "not for navigation";
+    const bool feet = noaa_units == goby::apps::zeromq::protobuf::ProtobufMapConfig::FEET;
+    auto noaa_wms = [feet](TileLayer* layer, const std::string& wms_layers)
+    {
+        auto* wms = layer->mutable_wms();
+        wms->set_layers(wms_layers);
+        auto* units = wms->add_param();
+        units->set_name("display_params");
+        units->set_value(std::string("{\"ECDISParameters\":{\"DynamicParameters\":{\"Parameter\":"
+                                     "[{\"name\":\"DisplayDepthUnits\",\"value\":") +
+                         (feet ? "2" : "1") + "}]}}}");
+    };
 
     auto* noaa_depths = layers.Add();
     noaa_depths->set_name("NOAA depths");
     noaa_depths->set_url_template(noaa_url);
-    noaa_depths->mutable_wms()->set_layers("2");
+    noaa_wms(noaa_depths, "2");
     noaa_depths->set_tile_size(512);
-    noaa_depths->set_depth_units("feet");
+    noaa_depths->set_depth_units(feet ? "feet" : "metres");
     noaa_depths->set_overlay(true);
     noaa_depths->set_attribution(noaa_attribution);
 
@@ -129,7 +141,7 @@ google::protobuf::RepeatedPtrField<TileLayer> default_tile_layers()
     noaa->set_url_template(noaa_url);
     // without data quality, low accuracy, additional information, shallow water pattern and
     // overscale, which hatch most of a coastal display
-    noaa->mutable_wms()->set_layers("0,1,3,4,5,6,7");
+    noaa_wms(noaa, "0,1,3,4,5,6,7");
     noaa->set_tile_size(512);
     noaa->set_overlay(true);
     noaa->set_attribution(noaa_attribution);
@@ -910,8 +922,9 @@ std::string goby::apps::zeromq::LiaisonMap::tile_layers_json() const
     if (map_cfg_.blank_background())
         return "[]";
 
-    const auto layers =
-        map_cfg_.tile_layer_size() > 0 ? map_cfg_.tile_layer() : default_tile_layers();
+    const auto layers = map_cfg_.tile_layer_size() > 0
+                            ? map_cfg_.tile_layer()
+                            : default_tile_layers(map_cfg_.noaa_depth_units());
 
     Wt::Json::Array specs;
     for (const auto& layer : layers)
@@ -931,6 +944,9 @@ std::string goby::apps::zeromq::LiaisonMap::tile_layers_json() const
             options["styles"] = Wt::Json::Value(Wt::WString::fromUTF8(layer.wms().styles()));
             options["transparent"] = Wt::Json::Value(layer.overlay());
             options["tileSize"] = Wt::Json::Value(layer.tile_size());
+            // Leaflet sends options it doesn't know as GetMap parameters
+            for (const auto& param : layer.wms().param())
+                options[param.name()] = Wt::Json::Value(Wt::WString::fromUTF8(param.value()));
         }
 
         Wt::Json::Object spec;
