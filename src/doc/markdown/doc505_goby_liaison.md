@@ -140,7 +140,7 @@ pb_map_config {
 }
 ```
 
-Geometry is drawn from `goby.middleware.protobuf.map.Feature` (`goby/middleware/protobuf/map.proto`), published on `goby::middleware::map::feature` (`goby/middleware/map/groups.h`) or written in the configuration: points, paths (closed for a polygon), circles, ellipses, rays (a bearing line, with an arrow head) and georeferenced images, each in lat/lon, in x/y on the datum, or relative to a vehicle, so that it moves with it. A feature published again with the same id replaces it, `active: false` erases it and `duration` expires it. Each has a style and labels, and its `layer` is an entry in the layer control (Features by default). For example, an op box, and a bearing from a vehicle that lasts a minute:
+Geometry is drawn from `goby.middleware.protobuf.map.Feature` (`goby/middleware/protobuf/map.proto`), published on `goby::middleware::map::feature` (`goby/middleware/map/groups.h`) or written in the configuration: points, paths (closed for a polygon), circles, ellipses, rays (a bearing line, with an arrow head) and georeferenced images, each in lat/lon, in x/y on the datum, or relative to a vehicle, so that it moves with it. A feature published again with the same id replaces it, `active: false` erases it and `duration` expires it. Each has a style and labels, and its `layer` is an entry in the layer control (Features by default). A polygon's label sits at the top of the part of its outline in view, and hides while none of it is. For example, an op box, and a bearing from a vehicle that lasts a minute:
 
 ```
 pb_map_config {

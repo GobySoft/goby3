@@ -6,6 +6,8 @@
 
 - The Map tab's Vehicles dialog shows or hides each vehicle and sets its trail, colour and symbol, and whether its label shows its age and it has a depth gauge (On, Off or Auto). Auto, the default, shows the age once a vehicle goes 10 s without a position and the gauge once it dives below 1 m; both thresholds are set in the dialog. This replaces the Show age and Show depth boxes; `show_age` and `show_depth` now start vehicles at On. Each browser keeps its view (layers, height, Follow, Trail, and the vehicles' styles and thresholds) across a reload, and Save profile saves it by name for any browser to choose under Profile ([#541](https://github.com/GobySoft/goby3/pull/541)).
 
+- A polygon's label (an op box, a circle) now sits on its outline instead of at its centre, where it could be nearer other objects ([#541](https://github.com/GobySoft/goby3/pull/541)).
+
 ### Bugs
 
 - Fixed pAcommsHandler's `MOVE_LISTEN_DRIVER_TO_PRIMARY` never restarting the old primary driver after an `ACOMMS_DRIVER_RESET` (or driver failure), so the swapped-out modem stopped listening and a second swap could not bring it back ([#536](https://github.com/GobySoft/goby3/pull/536)).

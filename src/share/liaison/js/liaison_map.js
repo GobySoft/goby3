@@ -290,9 +290,45 @@
                 span.style.color = colour;
             return span;
         };
+        // A polygon's label goes on the highest point of its outline in view, as at its centre it
+        // can be nearer other objects than its outline; with none of the outline in view it hides.
+        var outlineSamples = function (points) {
+            var samples = [], n = 16;
+            points.forEach(function (a, i) {
+                var b = points[(i + 1) % points.length];
+                for (var k = 0; k < n; ++k)
+                    samples.push(L.latLng(a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n));
+            });
+            return samples;
+        };
+        var placeOutlineLabel = function (tooltip) {
+            var size = m.getSize(), margin = 24, best = null, top = Infinity, outlineTop = Infinity;
+            var inView = tooltip.gobySamples.map(function (ll) {
+                var p = m.latLngToContainerPoint(ll);
+                outlineTop = Math.min(outlineTop, p.y);
+                return { ll: ll, p: p };
+            }).filter(function (s) {
+                return s.p.y >= margin && s.p.y <= size.y - 4 && s.p.x >= 40 && s.p.x <= size.x - 40;
+            });
+            inView.forEach(function (s) { top = Math.min(top, s.p.y); });
+            var highest = inView.filter(function (s) { return s.p.y <= top + 1; });
+            if (highest.length)
+                best = highest[Math.floor(highest.length / 2)].ll;
+            tooltip.setOpacity(best ? 1 : 0);
+            if (best) {
+                // beside an outline that runs on above the view, not across it
+                tooltip.options.direction = outlineTop < margin ? 'right' : 'top';
+                tooltip.setLatLng(best);
+            }
+        };
+        m.gobyOutlineLabels = [];
+        m.on('moveend zoomend resize', function () { m.gobyOutlineLabels.forEach(placeOutlineLabel); });
         m.gobyRemoveFeature = function (key) {
             var old = m.gobyFeatures[key];
             if (old) {
+                m.gobyOutlineLabels = m.gobyOutlineLabels.filter(function (t) {
+                    return (old.gobyOutlineLabels || []).indexOf(t) < 0;
+                });
                 m.removeLayer(old);
                 delete m.gobyFeatures[key];
             }
@@ -336,7 +372,16 @@
                 group.addLayer(layer);
                 // the feature's label goes on its first part, unless that part has its own
                 var text = p.label || (first ? f.label : '');
-                if (text && p.kind !== 'image')
+                if (text && p.kind === 'polygon') {
+                    var tooltip = L.tooltip({
+                        permanent: true, direction: 'top', interactive: false,
+                        className: 'map-feature-label map-feature-label-top ' + cls
+                    }).setLatLng(p.points[0]).setContent(label(text, s.labelColour));
+                    tooltip.gobySamples = outlineSamples(p.points);
+                    group.addLayer(tooltip);
+                    (group.gobyOutlineLabels = group.gobyOutlineLabels || []).push(tooltip);
+                }
+                else if (text && p.kind !== 'image')
                     layer.bindTooltip(label(text, s.labelColour), {
                         permanent: true, direction: 'right', interactive: false,
                         className: 'map-feature-label ' + cls
@@ -345,6 +390,10 @@
             });
             group.gobyLabel = f.label || key;
             m.gobyFeatures[key] = group.addTo(m);
+            (group.gobyOutlineLabels || []).forEach(function (t) {
+                m.gobyOutlineLabels.push(t);
+                placeOutlineLabel(t);
+            });
         };
     }
 
@@ -667,7 +716,7 @@
                         if (p.length === 1)
                             points.push(p[0]);
                     });
-                } else if (l.getLatLng) {
+                } else if (l.getLatLng && !(l instanceof L.Tooltip)) {
                     points.push(m.project(l.getLatLng(), zoom));
                 }
             });
