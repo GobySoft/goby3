@@ -1,13 +1,13 @@
 # Goby Release Notes (Major version 3)
 
-## Version 3.8.2
+## Version 3.9.0
 
 ### Bugs
 
 - Fixed pAcommsHandler's `MOVE_LISTEN_DRIVER_TO_PRIMARY` never restarting the old primary driver after an `ACOMMS_DRIVER_RESET` (or driver failure), so the swapped-out modem stopped listening and a second swap could not bring it back ([#536](https://github.com/GobySoft/goby3/pull/536)).
 - Fixed a crash (SIGSEGV) when a UDPM portal was destroyed while still receiving datagrams ([#540](https://github.com/GobySoft/goby3/pull/540)).
 - Fixed `goby_playback` publishing an entry it could not read (bad CRC, or cut short at the end of the file) as a message of the previous entry's group and type; such entries are now skipped. Fixed it never starting when `start_from_offset` was beyond the end of the log ([#542](https://github.com/GobySoft/goby3/pull/542)).
-- `goby_playback` no longer plays back terminate, health and logger requests, which the applications receiving the playback would act on. `omit_group_regex` (default `goby::(terminate|health|logger)::request`) sets the groups left out; an empty string plays back everything ([#542](https://github.com/GobySoft/goby3/pull/542)).
+- `goby_playback` no longer plays back terminate, health and logger requests, which the applications receiving the playback would act on. `omit_group_regex` (default `goby::(terminate|health|logger)::request`) sets the groups left out; an empty string plays back everything. `omit_type_filter` likewise leaves out types by scheme and regex ([#542](https://github.com/GobySoft/goby3/pull/542)).
 
 ## Version 3.8.1
 

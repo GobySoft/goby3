@@ -1,9 +1,9 @@
 #!/bin/sh
 # Records a log with playback_record.pb.cfg, plays it back at twice the recorded rate with
 # playback.pb.cfg, and compares the log written during playback with the recorded one: the same
-# test:: entries in the same order, half the time between them, and no terminate request. Then
-# plays back a copy of the recorded log with its last entry cut short: every whole entry is
-# published once and nothing is published for the partial one.
+# test:: entries in the same order but for the omitted Waypoint on test::c, half the time between
+# them, and no terminate request. Then plays back a copy of the recorded log with its last entry cut
+# short: every whole entry is published once and nothing is published for the partial one.
 #
 # Usage: playback.sh <goby tool> <playback.pb.cfg>
 set -eu
@@ -51,7 +51,7 @@ span()
 "$GOBY" test run "$CFG_DIR/playback_record.pb.cfg" -D LOG_DIR="$LOG_DIR/record" --progress false
 RECORDED=$(one_log "$LOG_DIR/record")
 entries "$RECORDED" "^test::" > "$LOG_DIR/recorded.txt"
-[ "$(wc -l < "$LOG_DIR/recorded.txt")" -eq 6 ] || fail "recorded log: expected 6 test:: entries"
+[ "$(wc -l < "$LOG_DIR/recorded.txt")" -eq 7 ] || fail "recorded log: expected 7 test:: entries"
 [ "$(entries "$RECORDED" "^goby::terminate::request$" | wc -l)" -eq 1 ] ||
     fail "recorded log: expected 1 terminate request"
 
@@ -59,7 +59,7 @@ entries "$RECORDED" "^test::" > "$LOG_DIR/recorded.txt"
     --progress false
 PLAYED=$(one_log "$LOG_DIR/whole")
 entries "$PLAYED" "" > "$LOG_DIR/played.txt"
-cmp -s "$LOG_DIR/recorded.txt" "$LOG_DIR/played.txt" ||
+grep -v "test::c" "$LOG_DIR/recorded.txt" | cmp -s - "$LOG_DIR/played.txt" ||
     fail "played back entries differ from the recorded ones: $(diff "$LOG_DIR/recorded.txt" "$LOG_DIR/played.txt")"
 
 RECORDED_SPAN=$(span "$RECORDED")
