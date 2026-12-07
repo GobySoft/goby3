@@ -139,6 +139,7 @@ class LiaisonMap : public goby::zeromq::LiaisonContainer
 
     void create_map();
     void create_controls(Wt::WContainerWidget* parent);
+    void create_map_tools(Wt::WContainerWidget* parent);
     void create_action_buttons(Wt::WContainerWidget* parent);
     std::string menus_json() const;
     void handle_menu_action(int action, double lat, double lon, const std::string& name);

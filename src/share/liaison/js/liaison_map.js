@@ -946,11 +946,15 @@
                 return;
             F.style.height = (full() || st.expanded ? fit() : st.height) + 'px';
             resizeMap();
-            E.textContent = st.expanded ? 'Restore' : 'Expand';
-            E.title = st.expanded ? 'Return the map to the height it was dragged to'
-                : 'Fit the map to the window';
+            var tip = function (b, on, text) {
+                b.classList.toggle('map-tool-on', on);
+                b.title = text;
+                b.setAttribute('aria-label', text);
+            };
+            tip(E, st.expanded && !full(), st.expanded ? 'Return the map to the height it was dragged to'
+                : 'Fit the map to the window');
             E.disabled = full();
-            S.textContent = full() ? 'Exit full screen' : 'Full screen';
+            tip(S, full(), full() ? 'Exit full screen' : 'Full screen');
             // the tab can still be hidden when this first runs, and Wt scrolls to the top after
             // switching tabs
             if (!shown) {

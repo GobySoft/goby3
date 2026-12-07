@@ -471,6 +471,7 @@ void goby::apps::zeromq::LiaisonMap::create_map()
     map_ = map_frame_->addNew<Wt::WLeafletMap>();
     map_->setStyleClass("liaison-map");
     map_->resize(Wt::WLength::Auto, Wt::WLength(100, Wt::LengthUnit::Percentage));
+    create_map_tools(map_frame_);
 
     map_resize_handle_ = map_panel_->addNew<Wt::WContainerWidget>();
     map_resize_handle_->setStyleClass("map-resize-handle");
@@ -550,13 +551,27 @@ void goby::apps::zeromq::LiaisonMap::handle_enc_upload()
     }
 }
 
+namespace
+{
+Wt::WContainerWidget* toolbar_group(Wt::WContainerWidget* toolbar, const std::string& label)
+{
+    auto* group = toolbar->addNew<Wt::WContainerWidget>();
+    group->setStyleClass("map-group");
+    group->addNew<Wt::WText>(Wt::WString::fromUTF8(label))->setStyleClass("map-group-label");
+    auto* row = group->addNew<Wt::WContainerWidget>();
+    row->setStyleClass("map-group-row");
+    return row;
+}
+} // namespace
+
 void goby::apps::zeromq::LiaisonMap::create_controls(Wt::WContainerWidget* parent)
 {
-    auto* controls = parent->addNew<Wt::WContainerWidget>();
-    controls->setStyleClass("map-controls");
+    auto* toolbar = parent->addNew<Wt::WContainerWidget>();
+    toolbar->setStyleClass("map-toolbar");
 
-    controls->addNew<Wt::WText>("Follow:");
-    follow_box_ = controls->addNew<Wt::WComboBox>();
+    auto* view = toolbar_group(toolbar, "View");
+    view->addNew<Wt::WText>("Follow");
+    follow_box_ = view->addNew<Wt::WComboBox>();
     follow_box_->addStyleClass("map-follow");
     follow_box_->addItem("None");
     follow_box_->changed().connect(
@@ -565,62 +580,50 @@ void goby::apps::zeromq::LiaisonMap::create_controls(Wt::WContainerWidget* paren
             set_following(follow_box_->currentIndex() == 0 ? ""
                                                            : follow_box_->currentText().toUTF8());
         });
-
-    auto* fit_button = controls->addNew<Wt::WPushButton>("Fit all");
+    auto* fit_button = view->addNew<Wt::WPushButton>("Fit all");
     fit_button->addStyleClass("map-fit");
     fit_button->clicked().connect([this]() { fit_all(); });
 
-    auto* vehicles_button = controls->addNew<Wt::WPushButton>("Vehicles");
-    vehicles_button->addStyleClass("map-vehicles-button");
-    vehicles_button->setToolTip("Show, hide and restyle each vehicle");
-    vehicles_button->clicked().connect([this]() { show_vehicles_dialog(); });
-
-    auto* clear_button = controls->addNew<Wt::WPushButton>("Clear tracks");
-    clear_button->addStyleClass("map-clear");
-    clear_button->clicked().connect([this]() { clear_tracks(); });
-
-    pause_button_ = controls->addNew<Wt::WPushButton>("Pause");
-    pause_button_->addStyleClass("map-pause");
-    pause_button_->clicked().connect([this]() { toggle_pause(); });
-
-    // handled in the browser, which keeps the height (see map_size_js)
-    expand_button_ = controls->addNew<Wt::WPushButton>("Expand");
-    expand_button_->addStyleClass("map-expand");
-    expand_button_->setToolTip("Fit the map to the window");
-    fullscreen_button_ = controls->addNew<Wt::WPushButton>("Full screen");
-    fullscreen_button_->addStyleClass("map-fullscreen");
-
-    // handled in the browser (see create_map)
-    ruler_button_ = controls->addNew<Wt::WPushButton>("Ruler");
-    ruler_button_->addStyleClass("map-ruler");
-    ruler_button_->setToolTip("Measure range and bearing between two points, vehicles or features");
-
-    auto* trail = controls->addNew<Wt::WContainerWidget>();
-    trail->setStyleClass("map-trail-group");
-    trail->addNew<Wt::WText>("Trail:");
-    trail_slider_ = trail->addNew<Wt::WSlider>();
+    auto* tracks = toolbar_group(toolbar, "Tracks");
+    tracks->addNew<Wt::WText>("Trail");
+    trail_slider_ = tracks->addNew<Wt::WSlider>();
     trail_slider_->addStyleClass("map-trail");
     trail_slider_->setNativeControl(true);
+    trail_slider_->resize(Wt::WLength(8, Wt::LengthUnit::FontEm), Wt::WLength::Auto);
     trail_slider_->setRange(0, trail_steps.size() - 1);
     trail_slider_->setValue(trail_step_);
     trail_slider_->valueChanged().connect([this](int step) { set_trail(step); });
     trail_slider_->sliderMoved().connect([this](int step) { set_trail(step); });
-    trail_text_ = trail->addNew<Wt::WText>();
+    trail_text_ = tracks->addNew<Wt::WText>();
     trail_text_->setStyleClass("map-trail-points");
     set_trail(trail_step_);
+    pause_button_ = tracks->addNew<Wt::WPushButton>("Pause");
+    pause_button_->addStyleClass("map-pause");
+    pause_button_->clicked().connect([this]() { toggle_pause(); });
+    auto* clear_button = tracks->addNew<Wt::WPushButton>("Clear");
+    clear_button->addStyleClass("map-clear");
+    clear_button->setToolTip("Clear every vehicle's track");
+    clear_button->clicked().connect([this]() { clear_tracks(); });
 
-    create_profile_controls(controls);
+    auto* display = toolbar_group(toolbar, "Display");
+    auto* vehicles_button = display->addNew<Wt::WPushButton>("Vehicles\u2026");
+    vehicles_button->addStyleClass("map-vehicles-button");
+    vehicles_button->setToolTip("Show, hide and restyle each vehicle");
+    vehicles_button->clicked().connect([this]() { show_vehicles_dialog(); });
+    create_profile_controls(display);
 
     if (map_cfg_.enc_upload())
     {
-        // grouped so the label wraps with its button
-        auto* enc = controls->addNew<Wt::WContainerWidget>();
-        enc->setStyleClass("map-enc");
-        enc->addNew<Wt::WText>("Add ENC:");
-        enc_upload_ = enc->addNew<Wt::WFileUpload>();
+        auto* charts = toolbar_group(toolbar, "Charts");
+        charts->parent()->addStyleClass("map-group-end");
+        auto* add = charts->addNew<Wt::WPushButton>("Add ENC\u2026");
+        add->addStyleClass("map-enc-add");
+        add->setToolTip("Upload an S-57 ENC (.000, or a .zip of them)");
+        enc_upload_ = charts->addNew<Wt::WFileUpload>();
         enc_upload_->addStyleClass("map-enc-upload");
         enc_upload_->setFilters(".000,.zip");
-        enc_status_ = enc->addNew<Wt::WText>();
+        enc_upload_->setDisplayWidget(add);
+        enc_status_ = charts->addNew<Wt::WText>();
         enc_status_->setStyleClass("map-enc-status");
         enc_upload_->changed().connect(
             [this]()
@@ -638,45 +641,76 @@ void goby::apps::zeromq::LiaisonMap::create_controls(Wt::WContainerWidget* paren
     }
 }
 
+void goby::apps::zeromq::LiaisonMap::create_map_tools(Wt::WContainerWidget* parent)
+{
+    // handled in the browser: Expand and Full screen by gobyMap.size, the Ruler by gobyMap.ruler
+    auto* tools = parent->addNew<Wt::WContainerWidget>();
+    tools->setStyleClass("map-tools");
+    auto tool = [tools](const char* cls, const char* tip, const char* icon)
+    {
+        auto* button = tools->addNew<Wt::WPushButton>();
+        button->setTextFormat(Wt::TextFormat::UnsafeXHTML);
+        button->setText(
+            std::string("<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" "
+                        "stroke-width=\"2\" stroke-linejoin=\"round\">") +
+            icon + "</svg>");
+        button->addStyleClass(cls);
+        button->setToolTip(tip);
+        button->setAttributeValue("aria-label", tip);
+        return button;
+    };
+    ruler_button_ = tool(
+        "map-ruler", "Ruler: measure range and bearing between two points, vehicles or features",
+        "<path d=\"M3 17 17 3l4 4L7 21z\"/><path d=\"M7 13l2 2M10 10l2 2M13 7l2 2\"/>");
+    expand_button_ = tool("map-expand", "Fit the map to the window",
+                          "<path d=\"M12 3v18M8 7l4-4 4 4M8 17l4 4 4-4\"/>");
+    fullscreen_button_ = tool("map-fullscreen", "Full screen",
+                              "<path d=\"M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5\"/>");
+}
+
 void goby::apps::zeromq::LiaisonMap::create_action_buttons(Wt::WContainerWidget* parent)
 {
     using Action = protobuf::ProtobufMapConfig::Action;
     const auto disabled = outbox_->disabled();
-    Wt::WContainerWidget* buttons = nullptr;
+    Wt::WContainerWidget* bar = nullptr;
+    auto commands = [&]()
+    {
+        if (!bar)
+        {
+            bar = parent->addNew<Wt::WContainerWidget>();
+            bar->setStyleClass("map-commands");
+            bar->addNew<Wt::WText>("Commands")->setStyleClass("map-commands-label");
+        }
+        return bar;
+    };
     for (int i = 0, n = map_cfg_.action_size(); i < n; ++i)
     {
         const auto& action = map_cfg_.action(i);
         if (action.where() != Action::BUTTON || disabled.count(i))
             continue;
-        if (!buttons)
-        {
-            buttons = parent->addNew<Wt::WContainerWidget>();
-            buttons->setStyleClass("map-actions");
-        }
-        auto* button = buttons->addNew<Wt::WPushButton>(Wt::WString::fromUTF8(action.label()));
+        auto* button = commands()->addNew<Wt::WPushButton>(Wt::WString::fromUTF8(action.label()));
         button->addStyleClass("map-action");
         button->clicked().connect([this, i]() { request_action(i, {}); });
     }
     if (uses_route())
     {
-        if (!buttons)
-        {
-            buttons = parent->addNew<Wt::WContainerWidget>();
-            buttons->setStyleClass("map-actions");
-        }
-        auto* undo = buttons->addNew<Wt::WPushButton>("Undo point");
+        auto* route = commands();
+        if (route->count() > 1)
+            route->addNew<Wt::WText>()->setStyleClass("map-commands-sep");
+        route->addNew<Wt::WText>("Route")->setStyleClass("map-commands-label");
+        auto* undo = route->addNew<Wt::WPushButton>("Undo point");
         undo->addStyleClass("map-route-undo");
         undo->clicked().connect([this]() { change_route(std::nullopt, false); });
-        auto* clear = buttons->addNew<Wt::WPushButton>("Clear route");
+        auto* clear = route->addNew<Wt::WPushButton>("Clear route");
         clear->addStyleClass("map-route-clear");
         clear->clicked().connect([this]() { change_route(std::nullopt, true); });
-        route_status_ = buttons->addNew<Wt::WText>();
+        route_status_ = route->addNew<Wt::WText>();
         route_status_->setStyleClass("map-route-status");
         change_route(std::nullopt, true);
     }
-    if (buttons || map_cfg_.action_size() > 0)
+    if (bar || map_cfg_.action_size() > 0)
     {
-        action_status_ = (buttons ? buttons : parent)->addNew<Wt::WText>();
+        action_status_ = (bar ? bar : parent)->addNew<Wt::WText>();
         action_status_->setStyleClass("map-action-status");
     }
 }
@@ -701,8 +735,8 @@ void goby::apps::zeromq::LiaisonMap::change_route(std::optional<std::pair<double
         route_.pop_back();
 
     if (route_status_)
-        route_status_->setText(route_.empty() ? "Route: right-click the map to add points"
-                                              : "Route: " + std::to_string(route_.size()) +
+        route_status_->setText(route_.empty() ? "right-click the map to add points"
+                                              : std::to_string(route_.size()) +
                                                     (route_.size() == 1 ? " point" : " points"));
     if (map_)
     {
@@ -1727,20 +1761,21 @@ void goby::apps::zeromq::LiaisonMap::create_profile_controls(Wt::WContainerWidge
 
     auto* group = parent->addNew<Wt::WContainerWidget>();
     group->setStyleClass("map-profile-group");
-    group->addNew<Wt::WText>("Profile:");
+    group->addNew<Wt::WText>("Profile");
     profile_box_ = group->addNew<Wt::WComboBox>();
     profile_box_->addStyleClass("map-profile");
     profile_box_->setToolTip("Choose a saved view; Default is goby_liaison's configuration");
     // activated, not changed, so choosing the shown profile again applies it again
     profile_box_->activated().connect([this](int index) { choose_profile(index); });
 
-    auto* save = group->addNew<Wt::WPushButton>("Save profile");
+    auto* save = group->addNew<Wt::WPushButton>("Save\u2026");
     save->addStyleClass("map-profile-save");
-    save->setToolTip("Save this view (layers, centre, height, Follow, Trail, the boxes and the "
-                     "vehicles' styles) for any browser to choose");
+    save->setToolTip("Save this view (layers, centre, height, Follow, Trail and the vehicles' "
+                     "settings) as a profile for any browser to choose");
     save->clicked().connect([this]() { show_save_profile_dialog(); });
 
-    delete_profile_button_ = group->addNew<Wt::WPushButton>("Delete profile");
+    delete_profile_button_ = group->addNew<Wt::WPushButton>("Delete");
+    delete_profile_button_->setToolTip("Delete the chosen profile");
     delete_profile_button_->addStyleClass("map-profile-delete");
     delete_profile_button_->clicked().connect([this]() { delete_profile(); });
 
