@@ -51,8 +51,8 @@ if ("${CMAKE_CXX_COMPILER_ID}" MATCHES "Clang")
 endif()
 
 set(GOBY_VERSION_MAJOR "3")
-set(GOBY_VERSION_MINOR "8")
-set(GOBY_VERSION_PATCH "1")
+set(GOBY_VERSION_MINOR "9")
+set(GOBY_VERSION_PATCH "0")
 
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/.git")
    message(STATUS "Compiling in Git source tree.")
