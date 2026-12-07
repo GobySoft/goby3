@@ -12,6 +12,7 @@
 - The Map tab's Vehicles dialog shows or hides each vehicle and sets its trail, colour and symbol, and whether its label shows its age and it has a depth gauge (On, Off or Auto). Auto, the default, shows the age once a vehicle goes 10 s without a position and the gauge once it dives below 1 m; both thresholds are set in the dialog. This replaces the Show age and Show depth boxes; `show_age` and `show_depth` now start vehicles at On. Each browser keeps its view (layers, height, Follow, Trail, and the vehicles' styles and thresholds) across a reload, and Save profile saves it by name for any browser to choose under Profile ([#541](https://github.com/GobySoft/goby3/pull/541)).
 
 - The Map tab's controls are grouped into a toolbar (View, Tracks, Display, Charts), with configured actions and the route's buttons in a Commands bar below it, and Ruler, Expand and Full screen as buttons on the map ([#541](https://github.com/GobySoft/goby3/pull/541)).
+- The default NOAA depths and chart overlays draw depths in metres; `noaa_depth_units: FEET` returns them to feet. A WMS `tile_layer` can send further GetMap parameters with `wms { param { name value } }`.
 - A polygon's label (an op box, a circle) now sits on its outline instead of at its centre, where it could be nearer other objects ([#541](https://github.com/GobySoft/goby3/pull/541)).
 
 ### Bugs

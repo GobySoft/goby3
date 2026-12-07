@@ -109,7 +109,7 @@ The default configuration is usually sufficient, but you can customize many of t
 
 ## Map
 
-The `goby_liaison` Map shows the vehicles reporting on the *interprocess* layer, each as an arrow pointing along its heading with a track of where it has been. The layer control at the map's top right chooses the background, which the browser fetches from public servers and remembers per viewer. By default the bases are [GEBCO](https://www.gebco.net) bathymetry (worldwide, about 450 m resolution), [OpenStreetMap](https://www.openstreetmap.org) and Esri's [Ocean basemap](https://www.arcgis.com/home/item.html?id=1e126e7520f9466c9ca28b8f28b5e500) (whose terms of use apply); the overlays are NOAA's [chart display service](https://nauticalcharts.noaa.gov) as NOAA depths (soundings, contours and depth shading) and NOAA chart (everything else), both on, a full nautical chart in US waters and transparent elsewhere, and the [OpenSeaMap](https://www.openseamap.org) seamarks (off).
+The `goby_liaison` Map shows the vehicles reporting on the *interprocess* layer, each as an arrow pointing along its heading with a track of where it has been. The layer control at the map's top right chooses the background, which the browser fetches from public servers and remembers per viewer. By default the bases are [GEBCO](https://www.gebco.net) bathymetry (worldwide, about 450 m resolution), [OpenStreetMap](https://www.openstreetmap.org) and Esri's [Ocean basemap](https://www.arcgis.com/home/item.html?id=1e126e7520f9466c9ca28b8f28b5e500) (whose terms of use apply); the overlays are NOAA's [chart display service](https://nauticalcharts.noaa.gov) as NOAA depths (soundings, contours and depth shading, in metres unless `noaa_depth_units` says feet) and NOAA chart (everything else), both on, a full nautical chart in US waters and transparent elsewhere, and the [OpenSeaMap](https://www.openseamap.org) seamarks (off).
 
 Positions come from `goby.middleware.frontseat.protobuf.NodeStatus` on `goby::middleware::frontseat::node_status`, as published by `goby_frontseat_interface`. Vehicles are named by `NodeStatus.name`. Positions received over the *intervehicle* layer must be republished on *interprocess* to be shown.
 
@@ -244,15 +244,16 @@ Add ENC… uploads an S-57 electronic navigational chart: a cell's `.000` file, 
 	- tile_layer: The layers offered in the layer control, replacing the default layers:
 		+ name: Label in the layer control. Defaults to the URL's host.
 		+ url_template: Leaflet URL template, e.g. `https://tile.openstreetmap.org/{z}/{x}/{y}.png`, or the service URL for `wms`. Tiles placed under `tiles/` in the docroot can be referenced as `tiles/{z}/{x}/{y}.png`.
-		+ wms: Request from a WMS service: `layers` (required), `format`, `version`, `styles`.
+		+ wms: Request from a WMS service: `layers` (required), `format`, `version`, `styles`, and `param` (`name`, `value`) for any further GetMap parameter.
 		+ attribution: HTML attribution shown in the corner of the map.
 		+ min_zoom, max_zoom: Zoom range the layer is shown at.
 		+ max_native_zoom: Highest zoom the server has tiles for; beyond it, its tiles are enlarged.
 		+ overlay: Set true for a layer drawn above the base and switched on and off by itself; otherwise it is one of the bases to choose between, the first selected to start.
 		+ shown: Whether an overlay starts switched on. Defaults to true.
-		+ depth_units: Units of the depths the layer labels, named in the map's bottom-left corner while it is shown (feet for the default NOAA chart).
+		+ depth_units: Units of the depths the layer labels, named in the map's bottom-left corner while it is shown.
 		+ tile_size: Pixels per WMS image; 512 means fewer requests and fewer labels cut at image edges. Defaults to 256.
 		+ opacity: 0 to 1.
+	- noaa_depth_units: METERS or FEET, the units of the depths on the default NOAA overlays. Defaults to METERS.
 	- blank_background: Set true to draw no tiles, e.g. without network access.
 	- enc_upload: Offer the Add ENC… button. Defaults to true.
 	- enc_dir: Where uploaded ENCs are kept. Defaults to `$HOME/.goby/liaison/enc`.

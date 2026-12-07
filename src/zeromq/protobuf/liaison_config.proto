@@ -265,6 +265,16 @@ message ProtobufMapConfig
             optional string format = 2 [default = "image/png"];
             optional string version = 3 [default = "1.3.0"];
             optional string styles = 4 [default = ""];
+            message Param
+            {
+                required string name = 1;
+                required string value = 2;
+            }
+            repeated Param param = 5 [
+                (goby.field).description =
+                    "Further GetMap parameters, such as an Esri Maritime Chart "
+                    "Service's display_params"
+            ];
         }
         optional WMS wms = 8 [
             (goby.field).description =
@@ -300,6 +310,17 @@ message ProtobufMapConfig
             "the base in order, offered in the map's layer control. If empty: "
             "GEBCO bathymetry, OpenStreetMap and Esri Ocean bases, with NOAA "
             "depths, the NOAA chart and OpenSeaMap seamark overlays"
+    ];
+    enum DepthUnits
+    {
+        METERS = 1;
+        FEET = 2;
+    }
+    optional DepthUnits noaa_depth_units = 32 [
+        default = METERS,
+        (goby.field).description =
+            "Units of the depths drawn on the default NOAA depths and chart "
+            "overlays (when tile_layer is empty)"
     ];
     optional bool blank_background = 6 [
         default = false,
