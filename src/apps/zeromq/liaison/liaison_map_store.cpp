@@ -306,8 +306,8 @@ void goby::apps::zeromq::MapStore::insert_late(Vehicle& vehicle, double lat, dou
     }
 
     // when it would have arrived on time, kept between its neighbours so the trail ages in order
-    auto at = received - std::chrono::duration_cast<Clock::duration>(
-                             std::chrono::duration<double>(vehicle.time - time));
+    auto at = vehicle.received - std::chrono::duration_cast<Clock::duration>(
+                                     std::chrono::duration<double>(vehicle.time - time));
     if (next != vehicle.track.end())
         at = std::min(at, next->received);
     if (next != vehicle.track.begin())
