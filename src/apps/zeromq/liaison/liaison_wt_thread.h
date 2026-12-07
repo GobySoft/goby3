@@ -53,13 +53,15 @@ namespace zeromq
 {
 class MapStore;
 class MapOutbox;
+class MapProfiles;
 
 class LiaisonWtThread : public Wt::WApplication
 {
   public:
     LiaisonWtThread(const Wt::WEnvironment& env, protobuf::LiaisonConfig app_cfg,
                     std::shared_ptr<const MapStore> map_store,
-                    std::shared_ptr<MapOutbox> map_outbox);
+                    std::shared_ptr<MapOutbox> map_outbox,
+                    std::shared_ptr<MapProfiles> map_profiles);
     ~LiaisonWtThread() override;
 
     LiaisonWtThread(const LiaisonWtThread&) = delete;
@@ -75,6 +77,7 @@ class LiaisonWtThread : public Wt::WApplication
     protobuf::LiaisonConfig app_cfg_;
     std::shared_ptr<const MapStore> map_store_;
     std::shared_ptr<MapOutbox> map_outbox_;
+    std::shared_ptr<MapProfiles> map_profiles_;
 };
 } // namespace zeromq
 } // namespace apps

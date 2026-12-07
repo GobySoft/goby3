@@ -34,6 +34,7 @@
     function installLayerControl(m) {
         var key = 'goby-liaison-map-layers';
         m.gobyOverlays = {};
+        m.gobyDefaults = {};
         m.gobyBases = {};
         m.gobyUnitLayers = [];
         m.gobySaved = { overlays: {} };
@@ -56,11 +57,12 @@
                 m.gobyControl().removeLayer(old);
             }
             m.gobyOverlays[name] = layer;
+            m.gobyDefaults[name] = shown;
             m.gobyControl().addOverlay(layer, name);
             if (name in m.gobySaved.overlays ? m.gobySaved.overlays[name] : shown)
                 layer.addTo(m);
         };
-        m.on('baselayerchange overlayadd overlayremove', function () {
+        m.gobySaveLayers = function () {
             var saved = m.gobySaved, n;
             for (n in m.gobyBases)
                 if (m.hasLayer(m.gobyBases[n]))
@@ -70,7 +72,37 @@
             try {
                 localStorage.setItem(key, JSON.stringify(saved));
             } catch (e) {}
-        });
+        };
+        m.on('baselayerchange overlayadd overlayremove', m.gobySaveLayers);
+
+        // v: a MapView's browser parts (see map_view.proto); overlays it does not list, and the
+        // base layer if it names none, return to their configured state
+        m.gobyApplyView = function (v) {
+            var base = v.base_layer in m.gobyBases ? v.base_layer : m.gobyFirstBase, n;
+            for (n in m.gobyBases)
+                if (n !== base)
+                    m.removeLayer(m.gobyBases[n]);
+            if (base in m.gobyBases)
+                m.gobyBases[base].addTo(m);
+            var shown = {};
+            (v.overlay || []).forEach(function (o) { shown[o.name] = !!o.shown; });
+            // layers registered later (vehicle layers, charts) follow the view too
+            m.gobySaved.overlays = {};
+            for (n in shown)
+                m.gobySaved.overlays[n] = shown[n];
+            for (n in m.gobyOverlays) {
+                var layer = m.gobyOverlays[n];
+                if (n in shown ? shown[n] : m.gobyDefaults[n])
+                    layer.addTo(m);
+                else
+                    m.removeLayer(layer);
+            }
+            m.gobySaveLayers();
+            if (isFinite(v.lat) && isFinite(v.lon))
+                m.setView([v.lat, v.lon], isFinite(v.zoom) ? v.zoom : m.getZoom());
+            else if (isFinite(v.zoom))
+                m.setZoom(v.zoom);
+        };
 
         var units = L.control({ position: 'bottomleft' });
         units.onAdd = function () {
@@ -110,6 +142,7 @@
         });
         if (Object.keys(m.gobyBases).length > 1)
             m.gobyControl();
+        m.gobyFirstBase = first;
         var base = m.gobySaved.base in m.gobyBases ? m.gobySaved.base : first;
         if (base !== null)
             m.gobyBases[base].addTo(m);
@@ -125,6 +158,30 @@
     // so the server's and browser's clocks need not agree. S is the trail in seconds (<0: all).
     function installTracks(m) {
         m.gobyTracks = {};
+        // per vehicle: whether it, and its track, are shown
+        m.gobyVehicleViews = {};
+        m.gobyShown = function (name, track) {
+            var v = m.gobyVehicleViews[name];
+            return !v || (v.shown && (!track || v.trail));
+        };
+        var place = function (layer, shown) {
+            if (shown)
+                layer.addTo(m);
+            else
+                m.removeLayer(layer);
+        };
+        m.gobyVehicleView = function (name, colour, shown, trail) {
+            m.gobyVehicleViews[name] = { shown: shown, trail: trail };
+            var t = m.gobyTracks[name], e = m.gobyEllipses && m.gobyEllipses[name];
+            if (t) {
+                t.setStyle({ color: colour });
+                place(t, m.gobyShown(name, true));
+            }
+            if (e) {
+                e.setStyle({ color: colour });
+                place(e, m.gobyShown(name, false));
+            }
+        };
         m.gobyShow = function (t, S, force) {
             var i = 0;
             if (S >= 0) {
@@ -144,7 +201,9 @@
                 t = m.gobyTracks[name] = L.polyline([], {
                     color: colour, weight: 2, opacity: 0.8, interactive: false,
                     className: 'map-track ' + cls
-                }).addTo(m);
+                });
+                if (m.gobyShown(name, true))
+                    t.addTo(m);
                 t.all = [];
             }
             var now = Date.now();
@@ -207,12 +266,14 @@
                 points.push([lat + north * perMetre,
                              lon + east * perMetre / Math.cos(lat * Math.PI / 180)]);
             }
-            if (!e)
+            if (!e) {
                 e = m.gobyEllipses[name] = L.polygon(points, {
                     color: colour, weight: 1, fillOpacity: 0.12, interactive: false,
                     className: 'map-ellipse ' + cls
-                }).addTo(m);
-            else
+                });
+                if (m.gobyShown(name, false))
+                    e.addTo(m);
+            } else
                 e.setLatLngs(points);
         };
     }
@@ -229,9 +290,45 @@
                 span.style.color = colour;
             return span;
         };
+        // A polygon's label goes on the highest point of its outline in view, as at its centre it
+        // can be nearer other objects than its outline; with none of the outline in view it hides.
+        var outlineSamples = function (points) {
+            var samples = [], n = 16;
+            points.forEach(function (a, i) {
+                var b = points[(i + 1) % points.length];
+                for (var k = 0; k < n; ++k)
+                    samples.push(L.latLng(a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n));
+            });
+            return samples;
+        };
+        var placeOutlineLabel = function (tooltip) {
+            var size = m.getSize(), margin = 24, best = null, top = Infinity, outlineTop = Infinity;
+            var inView = tooltip.gobySamples.map(function (ll) {
+                var p = m.latLngToContainerPoint(ll);
+                outlineTop = Math.min(outlineTop, p.y);
+                return { ll: ll, p: p };
+            }).filter(function (s) {
+                return s.p.y >= margin && s.p.y <= size.y - 4 && s.p.x >= 40 && s.p.x <= size.x - 40;
+            });
+            inView.forEach(function (s) { top = Math.min(top, s.p.y); });
+            var highest = inView.filter(function (s) { return s.p.y <= top + 1; });
+            if (highest.length)
+                best = highest[Math.floor(highest.length / 2)].ll;
+            tooltip.setOpacity(best ? 1 : 0);
+            if (best) {
+                // beside an outline that runs on above the view, not across it
+                tooltip.options.direction = outlineTop < margin ? 'right' : 'top';
+                tooltip.setLatLng(best);
+            }
+        };
+        m.gobyOutlineLabels = [];
+        m.on('moveend zoomend resize', function () { m.gobyOutlineLabels.forEach(placeOutlineLabel); });
         m.gobyRemoveFeature = function (key) {
             var old = m.gobyFeatures[key];
             if (old) {
+                m.gobyOutlineLabels = m.gobyOutlineLabels.filter(function (t) {
+                    return (old.gobyOutlineLabels || []).indexOf(t) < 0;
+                });
                 m.removeLayer(old);
                 delete m.gobyFeatures[key];
             }
@@ -275,7 +372,16 @@
                 group.addLayer(layer);
                 // the feature's label goes on its first part, unless that part has its own
                 var text = p.label || (first ? f.label : '');
-                if (text && p.kind !== 'image')
+                if (text && p.kind === 'polygon') {
+                    var tooltip = L.tooltip({
+                        permanent: true, direction: 'top', interactive: false,
+                        className: 'map-feature-label map-feature-label-top ' + cls
+                    }).setLatLng(p.points[0]).setContent(label(text, s.labelColour));
+                    tooltip.gobySamples = outlineSamples(p.points);
+                    group.addLayer(tooltip);
+                    (group.gobyOutlineLabels = group.gobyOutlineLabels || []).push(tooltip);
+                }
+                else if (text && p.kind !== 'image')
                     layer.bindTooltip(label(text, s.labelColour), {
                         permanent: true, direction: 'right', interactive: false,
                         className: 'map-feature-label ' + cls
@@ -284,6 +390,10 @@
             });
             group.gobyLabel = f.label || key;
             m.gobyFeatures[key] = group.addTo(m);
+            (group.gobyOutlineLabels || []).forEach(function (t) {
+                m.gobyOutlineLabels.push(t);
+                placeOutlineLabel(t);
+            });
         };
     }
 
@@ -606,7 +716,7 @@
                         if (p.length === 1)
                             points.push(p[0]);
                     });
-                } else if (l.getLatLng) {
+                } else if (l.getLatLng && !(l instanceof L.Tooltip)) {
                     points.push(m.project(l.getLatLng(), zoom));
                 }
             });
@@ -772,6 +882,26 @@
         });
     };
 
+    // The browser's parts of a MapView (see map_view.proto), for saving a profile. P: the panel
+    gobyMap.captureView = function (m, P) {
+        var v = { overlay: [] }, n;
+        for (n in m.gobyBases)
+            if (m.hasLayer(m.gobyBases[n]))
+                v.base_layer = n;
+        for (n in m.gobyOverlays)
+            v.overlay.push({ name: n, shown: m.hasLayer(m.gobyOverlays[n]) });
+        var c = m.getCenter();
+        v.lat = c.lat;
+        v.lon = c.lng;
+        v.zoom = Math.round(m.getZoom());
+        if (P && P.gobyView) {
+            var h = P.gobyView(null);
+            v.map_height = h.map_height;
+            v.map_expanded = h.map_expanded;
+        }
+        return v;
+    };
+
     // The map's height is kept by the browser, so dragging and resizing need no round trip.
     // Expanded and full screen fit the map below the controls; the handle sets the height
     // otherwise. o: the panel, frame, handle, expand and fullscreen elements; the configured
@@ -816,11 +946,15 @@
                 return;
             F.style.height = (full() || st.expanded ? fit() : st.height) + 'px';
             resizeMap();
-            E.textContent = st.expanded ? 'Restore' : 'Expand';
-            E.title = st.expanded ? 'Return the map to the height it was dragged to'
-                : 'Fit the map to the window';
+            var tip = function (b, on, text) {
+                b.classList.toggle('map-tool-on', on);
+                b.title = text;
+                b.setAttribute('aria-label', text);
+            };
+            tip(E, st.expanded && !full(), st.expanded ? 'Return the map to the height it was dragged to'
+                : 'Fit the map to the window');
             E.disabled = full();
-            S.textContent = full() ? 'Exit full screen' : 'Full screen';
+            tip(S, full(), full() ? 'Exit full screen' : 'Full screen');
             // the tab can still be hidden when this first runs, and Wt scrolls to the top after
             // switching tabs
             if (!shown) {
@@ -828,6 +962,19 @@
                 if (st.expanded && !full())
                     setTimeout(function () { P.scrollIntoView({ block: 'start' }); }, 0);
             }
+        };
+
+        // v: map_height and map_expanded to set, or null; returns them
+        P.gobyView = function (v) {
+            if (v) {
+                if (v.map_height >= min)
+                    st.height = Math.round(v.map_height);
+                if (typeof v.map_expanded === 'boolean')
+                    st.expanded = v.map_expanded;
+                save();
+                P.gobySize();
+            }
+            return { map_height: st.height, map_expanded: st.expanded };
         };
 
         H.tabIndex = 0;

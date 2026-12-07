@@ -140,7 +140,7 @@ pb_map_config {
 }
 ```
 
-Geometry is drawn from `goby.middleware.protobuf.map.Feature` (`goby/middleware/protobuf/map.proto`), published on `goby::middleware::map::feature` (`goby/middleware/map/groups.h`) or written in the configuration: points, paths (closed for a polygon), circles, ellipses, rays (a bearing line, with an arrow head) and georeferenced images, each in lat/lon, in x/y on the datum, or relative to a vehicle, so that it moves with it. A feature published again with the same id replaces it, `active: false` erases it and `duration` expires it. Each has a style and labels, and its `layer` is an entry in the layer control (Features by default). For example, an op box, and a bearing from a vehicle that lasts a minute:
+Geometry is drawn from `goby.middleware.protobuf.map.Feature` (`goby/middleware/protobuf/map.proto`), published on `goby::middleware::map::feature` (`goby/middleware/map/groups.h`) or written in the configuration: points, paths (closed for a polygon), circles, ellipses, rays (a bearing line, with an arrow head) and georeferenced images, each in lat/lon, in x/y on the datum, or relative to a vehicle, so that it moves with it. A feature published again with the same id replaces it, `active: false` erases it and `duration` expires it. Each has a style and labels, and its `layer` is an entry in the layer control (Features by default). A polygon's label sits at the top of the part of its outline in view, and hides while none of it is. For example, an op box, and a bearing from a vehicle that lasts a minute:
 
 ```
 pb_map_config {
@@ -176,7 +176,7 @@ pb_map_config {
 }
 ```
 
-An action whose `value` uses `$(POINTS)` sends a route built on the map: right-click and choose Add to route for each point (Undo point and Clear route are beside the buttons), and the route is drawn with numbered points. Each point is written with the `publish`'s `point`, which may use `$(LAT)`, `$(LON)`, `$(XPOS)`, `$(YPOS)` and `$(INDEX)` (from 1), and the points are joined by `point_separator` (a space by default). The route is kept after sending. For example, a `Route`, and the same points as a MOOS-style `x,y:x,y` list:
+An action whose `value` uses `$(POINTS)` sends a route built on the map: right-click and choose Add to route for each point (Undo point and Clear route are under Route in the Commands bar), and the route is drawn with numbered points. Each point is written with the `publish`'s `point`, which may use `$(LAT)`, `$(LON)`, `$(XPOS)`, `$(YPOS)` and `$(INDEX)` (from 1), and the points are joined by `point_separator` (a space by default). The route is kept after sending. For example, a `Route`, and the same points as a MOOS-style `x,y:x,y` list:
 
 ```
 pb_map_config {
@@ -202,15 +202,21 @@ Each action is checked when `goby_liaison` starts, by making its messages from e
 
 Each source's `layer` is an entry in the layer control that shows and hides its vehicles, their tracks and ellipses. Symbols follow the type: an arrow for vehicles (a dot without a heading), a hull for ships, a ring for buoys and moorings, and a diamond for targets. `style` rules change the colour or symbol of the vehicles they match, or hide them. Problems with a source, such as a type that is not loaded or a path the message does not have, are shown above the map.
 
-The list below the map shows each vehicle's heading, speed, depth, latitude and longitude, and the age of its last position, plus its pitch, roll, altitude and local x and y once any vehicle reports them. Click a row to centre on that vehicle, or choose it under Follow to keep it centred (dragging the map stops following). Vehicles that have not reported for `stale_timeout_seconds` are faded and show their age beside their name; Show age does this for every vehicle. The Trail slider sets how far back each track is drawn, from Off through 30 s to 2 h, or All; points age out of the trail even when a vehicle stops reporting. Show depth adds a gauge beside each vehicle below the surface: the surface at the top, 5000 m at the bottom on a log scale, with ticks at 10, 100 and 1000 m.
+The toolbar above the map groups its controls: View (Follow, Fit all), Tracks (Trail, Pause, Clear), Display (Vehicles…, Profile) and Charts (Add ENC…). Configured action buttons, and the route's Undo point and Clear route, are in the Commands bar below it. Ruler, Expand and Full screen are on the map, under its zoom buttons.
 
-`goby_liaison` keeps the positions it receives from when it starts, each track point for `history_seconds`, so a page opened later shows the tracks from before it and every browser shows the same vehicles and tracks. Clear tracks clears this browser's view only; reloading the page shows the kept tracks again.
+The list below the map shows each vehicle's heading, speed, depth, latitude and longitude, and the age of its last position, plus its pitch, roll, altitude and local x and y once any vehicle reports them. Click a row to centre on that vehicle, or choose it under Follow to keep it centred (dragging the map stops following). Vehicles that have not reported for `stale_timeout_seconds` are faded and show their age beside their name. The Trail slider sets how far back each track is drawn, from Off through 30 s to 2 h, or All; points age out of the trail even when a vehicle stops reporting. A vehicle's depth gauge has the surface at the top, 5000 m at the bottom on a log scale, with ticks at 10, 100 and 1000 m.
 
-Drag the bar under the map to change its height, which the browser remembers. Expand fits the map to the window below the controls (Restore returns it to the dragged height), and Full screen fills the screen with the map and its controls (Esc leaves).
+`goby_liaison` keeps the positions it receives from when it starts, each track point for `history_seconds`, so a page opened later shows the tracks from before it and every browser shows the same vehicles and tracks. Clear (under Tracks) clears this browser's view only; reloading the page shows the kept tracks again.
+
+Vehicles opens a dialog listing each vehicle, to show or hide it (with its track, ellipse and the features it owns), turn its trail off, or change its colour or symbol. Age and Depth choose whether its label shows the age and whether it has a depth gauge: On, Off, or Auto, which turns each on, until the page is reloaded, once the vehicle has gone 10 s without a position or dived below 1 m (both set at the foot of the dialog). Reset returns a vehicle to its configured style.
+
+Each browser keeps its own view, so a reload restores it: the layers, the map's height, Follow, Trail, the vehicles' styles and the Auto thresholds. Save… saves this view, with the map's centre and zoom, under a name, and any browser can then choose it under Profile (choosing it again re-applies it). Default returns to the configuration. Profiles are kept in `$HOME/.goby/liaison/map_profiles.db`, shared by every `goby_liaison` run by that user on the machine.
+
+Drag the bar under the map to change its height, which the browser remembers. Expand fits the map to the window below the controls (pressing it again returns it to the dragged height), and Full screen fills the screen with the map and its controls (Esc leaves).
 
 Ruler measures between two ends, clicked in turn: a point, a vehicle (the ruler follows it as it moves), or a feature (within a few pixels of one of its lines or points; the ruler measures to its nearest point, e.g. the edge of an op box). It shows the range and true bearing on the WGS84 ellipsoid, and with `app.geodesy` the difference in x and y. A third click starts a new measurement, Esc clears it, and Ruler again turns it off.
 
-Add ENC uploads an S-57 electronic navigational chart: a cell's `.000` file, or a `.zip` of cells such as those NOAA publishes. Liaison stores it under `enc_dir`, converts it with GDAL's `ogr2ogr` (which must be on the `PATH`, e.g. from `gdal-bin`), and draws it for every viewer as an overlay named after the cell: depth areas, land, contours, and aids to navigation and hazards with their names on hover. The soundings of every cell are a separate overlay, ENC soundings, shown from zoom 15, with the depth units each cell declares named in the map's corner. This is a simplified display for situational awareness, not a certified chart. Uploads are limited by Wt's `max-request-size`, set to 128 MB in the docroot's `wt_config.xml`.
+Add ENC… uploads an S-57 electronic navigational chart: a cell's `.000` file, or a `.zip` of cells such as those NOAA publishes. Liaison stores it under `enc_dir`, converts it with GDAL's `ogr2ogr` (which must be on the `PATH`, e.g. from `gdal-bin`), and draws it for every viewer as an overlay named after the cell: depth areas, land, contours, and aids to navigation and hazards with their names on hover. The soundings of every cell are a separate overlay, ENC soundings, shown from zoom 15, with the depth units each cell declares named in the map's corner. This is a simplified display for situational awareness, not a certified chart. Uploads are limited by Wt's `max-request-size`, set to 128 MB in the docroot's `wt_config.xml`.
 
 - pb_map_config
 	- source: Position and status sources, replacing the default NodeStatus source:
@@ -232,8 +238,8 @@ Add ENC uploads an S-57 electronic navigational chart: a cell's `.000` file, or 
 	- history_seconds: How long each track point is kept. 0 or negative keeps up to `track_length` points however old. Defaults to 7200.
 	- track_min_move_meters: Minimum movement before a new track point is added. Defaults to 1.
 	- stale_timeout_seconds: Defaults to 60.
-	- show_age: Start with Show age checked. Defaults to false.
-	- show_depth: Start with Show depth checked. Defaults to false.
+	- show_age: Start every vehicle's Age at On. Defaults to false.
+	- show_depth: Start the Depth of every vehicle except surface vessels at On. Defaults to false.
 	- trail_seconds: Initial Trail, rounded to the slider's nearest step; 0 for none, negative for every kept point. Defaults to 600.
 	- tile_layer: The layers offered in the layer control, replacing the default layers:
 		+ name: Label in the layer control. Defaults to the URL's host.
@@ -248,7 +254,7 @@ Add ENC uploads an S-57 electronic navigational chart: a cell's `.000` file, or 
 		+ tile_size: Pixels per WMS image; 512 means fewer requests and fewer labels cut at image edges. Defaults to 256.
 		+ opacity: 0 to 1.
 	- blank_background: Set true to draw no tiles, e.g. without network access.
-	- enc_upload: Offer Add ENC. Defaults to true.
+	- enc_upload: Offer the Add ENC… button. Defaults to true.
 	- enc_dir: Where uploaded ENCs are kept. Defaults to `$HOME/.goby/liaison/enc`.
 	- initial_lat, initial_lon, initial_zoom: Initial view.
 	- map_height: Height of the map in pixels until the viewer drags it. Defaults to 600.
