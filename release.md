@@ -13,6 +13,7 @@
 
 - The Map tab's controls are grouped into a toolbar (View, Tracks, Display, Charts), with configured actions and the route's buttons in a Commands bar below it, and Ruler, Expand and Full screen as buttons on the map ([#541](https://github.com/GobySoft/goby3/pull/541)).
 - The default NOAA depths and chart overlays draw depths in metres; `noaa_depth_units: FEET` returns them to feet. A WMS `tile_layer` can send further GetMap parameters with `wms { param { name value } }` ([#545](https://github.com/GobySoft/goby3/pull/545)).
+- The Map tab orders each vehicle's positions by their time (`NodeStatus.time`, the TPV `time`, or a source's `time` attribute): a position older than the vehicle's newest, as acomms delivers late, joins its track in place without moving the marker, and a repeat is dropped ([#546](https://github.com/GobySoft/goby3/pull/546)).
 - A polygon's label (an op box, a circle) now sits on its outline instead of at its centre, where it could be nearer other objects ([#541](https://github.com/GobySoft/goby3/pull/541)).
 
 ### Bugs
