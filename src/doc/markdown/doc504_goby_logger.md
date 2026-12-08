@@ -51,12 +51,14 @@ Rules choose which of the messages matching a log's regexes it keeps, depending 
   - `field`, `op` and `value`, as in `goby test` (`EQ`, `NE`, `LT`, `LE`, `GT`, `GE`, `REGEX`, `EXISTS`, `ABSENT`; enums compare by name), or
   - `inside`: the position given by `lat_field` and `lon_field` is inside a polygon of three or more `vertex` (convex or not) or a circle (`center` and `radius` in metres). A message without a position keeps the last value.
 
-  A condition is `initial` (default false) until its first message. Only these messages are decoded; logged messages never are.
-- `rule` (repeated, per log: `secondary_log { rule {...} }`, or at the top level for the primary log): a `group_regex` and `type_regex` (default `".*"`), an `action` (`INCLUDE` or `OMIT`), and optionally `when` (applies only while all of these conditions are true), `unless` (only while none of them is) and `max_frequency` (`INCLUDE` only: keep the first message in each 1/`max_frequency` second window, per scheme, group and type, using the clock that follows simulation warp).
+  A condition is `initial` (default false) until its first message. Only these messages, and those a rule removes fields from, are decoded.
+- `rule` (repeated, per log: `secondary_log { rule {...} }`, or at the top level for the primary log): a `group_regex` and `type_regex` (default `".*"`), an `action` (`INCLUDE` or `OMIT`), and optionally `when` (applies only while all of these conditions are true), `unless` (only while none of them is), `max_frequency` (`INCLUDE` only: keep the first message in each 1/`max_frequency` second window, per scheme, group and type, using the clock that follows simulation warp) and `omit_field` (`INCLUDE` only: optional fields to remove from the PROTOBUF and DCCL messages the rule keeps, as dotted paths such as `pose.pitch`; a path through a repeated message removes the field from every element).
 
-For each message, the first rule that matches its group and type and whose conditions hold decides; if none does, the log's `default_action` (default `INCLUDE`) does. `LoggerStatus` counts the messages each log's rules dropped in `entries_omitted`. A rule naming an unknown or invalid condition (for example an unknown type or field, or a polygon of fewer than three vertices) or giving `max_frequency` on an `OMIT` rule stops `goby_logger` if it is in the primary log, and otherwise disables that log, with the problem in its `LoggerStatus` `error`.
+For each message, the first rule that matches its group and type and whose conditions hold decides; if none does, the log's `default_action` (default `INCLUDE`) does. `LoggerStatus` counts the messages each log's rules dropped in `entries_omitted`. A rule naming an unknown or invalid condition (for example an unknown type or field, or a polygon of fewer than three vertices) or giving `max_frequency` or `omit_field` on an `OMIT` rule stops `goby_logger` if it is in the primary log, and otherwise disables that log, with the problem in its `LoggerStatus` `error`.
 
-For example, a "survey" log that keeps the sonar at its full rate while the helm is driving, keeps everything else at no more than 1 Hz, and keeps nothing inside a keep-out area:
+`omit_field` only removes fields whose label is `optional`, so the message logged is still valid: a required or repeated field, or one the message's type does not have, is left in and `goby_logger` warns once for each rule and type. Messages of another scheme or of a type `goby_logger` does not know (see `load_shared_library`) are logged unchanged.
+
+For example, a "survey" log that keeps the sonar at its full rate while the helm is driving, keeps the node status without its name, keeps everything else at no more than 1 Hz, and keeps nothing inside a keep-out area:
 
 ```
 condition {
@@ -84,6 +86,7 @@ secondary_log {
   name: "survey"
   rule { action: OMIT when: "in_keep_out" }
   rule { group_regex: "sonar::.*" when: "driving" }
+  rule { group_regex: "goby::middleware::frontseat::node_status" omit_field: "name" }
   rule { max_frequency: 1 }
 }
 ```

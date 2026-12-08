@@ -5,6 +5,7 @@
 ### Middleware
 
 - The shared libraries' SONAME is now `3.9` (`libgoby.so.3.9`; Debian packages `libgoby3.9`, `libgoby-moos3.9`, `libgoby-zenoh3.9`), as `goby_playback`'s configuration in `libgoby_zeromq` changed: programs built against 3.8 need a rebuild ([#542](https://github.com/GobySoft/goby3/pull/542)).
+- A `goby_logger` rule's `omit_field` removes optional fields (dotted paths, e.g. `pose.pitch`) from the PROTOBUF and DCCL messages it keeps; `goby log convert` applies it in the same way.
 - `goby_playback --shift_time` moves the times within the PROTOBUF and DCCL messages it publishes by the time from the start of the log to the start of playback, so that a log plays back as if it were recorded now. Times are the fields `goby log convert` writes as times (a unit of time and the CF standard name `time`, or a message's `time_field`), with `cf_variable` and `cf_message` for messages without those options. `group_map` publishes a recorded group on another group ([#543](https://github.com/GobySoft/goby3/pull/543)).
 
 ### Liaison

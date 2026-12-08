@@ -30,8 +30,11 @@
 #include <regex>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
+#include <google/protobuf/descriptor.h>
+#include <google/protobuf/message.h>
 #include <google/protobuf/repeated_field.h>
 
 #include "goby/middleware/protobuf/log_rules.pb.h"
@@ -117,6 +120,33 @@ class LogConditions
     std::unique_ptr<Decoders> decoders_;
 };
 
+/// \brief Removes optional fields, named by dotted paths (e.g. "pose.pitch"), from messages of one Protobuf type
+///
+/// A path through a repeated message removes the field from every element. Required and repeated
+/// fields are not removed, so the message stays valid.
+class FieldOmitter
+{
+  public:
+    FieldOmitter(const google::protobuf::Descriptor* desc,
+                 const google::protobuf::RepeatedPtrField<std::string>& paths);
+
+    const google::protobuf::Descriptor* descriptor() const { return desc_; }
+
+    /// \brief The paths that cannot be removed from this type, which are skipped; empty if all can
+    const std::vector<std::string>& errors() const { return errors_; }
+    /// \brief true if no path can be removed
+    bool empty() const { return paths_.empty(); }
+
+    /// \param msg Of descriptor()
+    /// \return true if any field was present (and so removed)
+    bool omit(google::protobuf::Message& msg) const;
+
+  private:
+    const google::protobuf::Descriptor* desc_;
+    std::vector<std::vector<const google::protobuf::FieldDescriptor*>> paths_;
+    std::vector<std::string> errors_;
+};
+
 /// \brief One log's rules (LogRule): which entries to keep, given the current conditions
 ///
 /// The first rule that matches an entry's group and type and whose conditions hold decides;
@@ -145,17 +175,32 @@ class LogRules
         std::vector<int> rules;
         bool kept_any{false};
         Clock::time_point last_kept;
+        // rule index -> its omit_field for this type, once first used; nullptr if unusable
+        std::map<int, std::unique_ptr<FieldOmitter>> omitters;
     };
 
     /// \brief The cached Selection for a scheme, group and type; the reference stays valid for the life of this object
     Selection& select(int scheme, const std::string& group, const std::string& type);
 
     /// \brief Whether to keep an entry at time t (for max_frequency)
-    bool keep(Selection& selection, Clock::time_point t);
+    bool keep(Selection& selection, Clock::time_point t) { return decide(selection, t).first; }
     bool keep(int scheme, const std::string& group, const std::string& type, Clock::time_point t)
     {
         return keep(select(scheme, group, type), t);
     }
+
+    /// \brief Whether to keep an entry and, if the rule that keeps it has omit_field, the entry without those fields
+    ///
+    /// Only PROTOBUF and DCCL entries of a known type have fields removed; others are kept unchanged.
+    /// \param selection From select() for the entry's scheme, group and type
+    /// \param[out] trimmed Set to a copy of the entry without the omitted fields if it is kept and any of them is present; otherwise reset
+    bool keep(Selection& selection, const LogEntry& entry, std::unique_ptr<LogEntry>& trimmed);
+
+  private:
+    // whether to keep, and the index of the rule that decided (-1 for the default action)
+    std::pair<bool, int> decide(Selection& selection, Clock::time_point t);
+    const FieldOmitter* omitter(Selection& selection, int rule, const LogEntry& entry);
+    std::unique_ptr<LogEntry> trim(const FieldOmitter& omitter, const LogEntry& entry);
 
   private:
     struct Rule

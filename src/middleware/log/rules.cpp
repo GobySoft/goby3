@@ -32,6 +32,7 @@
 #include "goby/middleware/log/field_condition.h"
 #include "goby/middleware/log/json_log_plugin.h"
 #include "goby/middleware/log/log_entry.h"
+#include "goby/middleware/marshalling/dccl.h"
 #include "goby/middleware/marshalling/interface.h"
 #include "goby/util/debug_logger/flex_ostream.h"
 
@@ -81,6 +82,91 @@ double goby::middleware::log::distance(const protobuf::LatLonPoint& a, double la
         std::sin(dlat / 2) * std::sin(dlat / 2) +
         std::cos(a.lat() * deg) * std::cos(lat * deg) * std::sin(dlon / 2) * std::sin(dlon / 2);
     return 2 * earth_radius * std::asin(std::min(1.0, std::sqrt(h)));
+}
+
+namespace
+{
+bool omit_path(google::protobuf::Message& msg,
+               const std::vector<const google::protobuf::FieldDescriptor*>& path, std::size_t i)
+{
+    const auto* refl = msg.GetReflection();
+    const auto* field = path[i];
+    if (i + 1 == path.size())
+    {
+        if (!refl->HasField(msg, field))
+            return false;
+        refl->ClearField(&msg, field);
+        return true;
+    }
+
+    bool removed = false;
+    if (field->is_repeated())
+    {
+        for (int j = 0, n = refl->FieldSize(msg, field); j < n; ++j)
+            if (omit_path(*refl->MutableRepeatedMessage(&msg, field, j), path, i + 1))
+                removed = true;
+    }
+    else if (refl->HasField(msg, field))
+    {
+        removed = omit_path(*refl->MutableMessage(&msg, field), path, i + 1);
+    }
+    return removed;
+}
+} // namespace
+
+goby::middleware::log::FieldOmitter::FieldOmitter(
+    const google::protobuf::Descriptor* desc,
+    const google::protobuf::RepeatedPtrField<std::string>& paths)
+    : desc_(desc)
+{
+    for (const auto& path : paths)
+    {
+        std::vector<const google::protobuf::FieldDescriptor*> fields;
+        const google::protobuf::Descriptor* d = desc;
+        std::string error;
+        std::string::size_type begin = 0;
+        while (error.empty() && begin <= path.size())
+        {
+            auto end = path.find('.', begin);
+            if (end == std::string::npos)
+                end = path.size();
+            const std::string name = path.substr(begin, end - begin);
+            begin = end + 1;
+
+            if (!d)
+                error = "'" + fields.back()->name() + "' is not a message";
+            else if (const auto* field = d->FindFieldByName(name))
+            {
+                fields.push_back(field);
+                d = field->message_type();
+            }
+            else
+                error = d->full_name() + " has no field '" + name + "'";
+        }
+
+        if (error.empty() && fields.back()->is_required())
+            error = "'" + fields.back()->name() + "' is required";
+        else if (error.empty() && fields.back()->is_repeated())
+            error = "'" + fields.back()->name() + "' is repeated";
+
+        if (error.empty())
+            paths_.push_back(std::move(fields));
+        else
+            errors_.push_back("omit_field '" + path + "': " + error);
+    }
+}
+
+bool goby::middleware::log::FieldOmitter::omit(google::protobuf::Message& msg) const
+{
+    if (msg.GetDescriptor() != desc_)
+        throw LogException("FieldOmitter for " + desc_->full_name() + " given a " +
+                           msg.GetDescriptor()->full_name());
+
+    bool removed = false;
+    for (const auto& path : paths_)
+        if (omit_path(msg, path, 0))
+            removed = true;
+    return removed;
 }
 
 struct goby::middleware::log::LogConditions::Decoders
@@ -390,6 +476,14 @@ goby::middleware::log::LogRules::LogRules(
         resolve(cfg.when(), rule.when);
         resolve(cfg.unless(), rule.unless);
 
+        if (cfg.omit_field_size() > 0 && cfg.action() == protobuf::LogRule::OMIT)
+            errors_.push_back(loc + "omit_field applies only to INCLUDE rules");
+        static const std::regex field_path("[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*");
+        for (const auto& path : cfg.omit_field())
+            if (!std::regex_match(path, field_path))
+                errors_.push_back(loc + "omit_field '" + path +
+                                  "' is not a dotted path of field names, e.g. 'pose.pitch'");
+
         if (cfg.has_max_frequency())
         {
             if (cfg.action() == protobuf::LogRule::OMIT)
@@ -424,7 +518,8 @@ goby::middleware::log::LogRules::select(int scheme, const std::string& group,
     return it->second;
 }
 
-bool goby::middleware::log::LogRules::keep(Selection& selection, Clock::time_point t)
+std::pair<bool, int> goby::middleware::log::LogRules::decide(Selection& selection,
+                                                             Clock::time_point t)
 {
     auto applies = [this](const Rule& rule)
     {
@@ -444,23 +539,123 @@ bool goby::middleware::log::LogRules::keep(Selection& selection, Clock::time_poi
             continue;
 
         if (rule.cfg.action() == protobuf::LogRule::OMIT)
-            return false;
+            return {false, i};
 
         // windows are aligned to the epoch so every log (and every pass over a log) keeps the same entries
         if (rule.period.count() > 0 && selection.kept_any && t >= selection.last_kept &&
             t.time_since_epoch() / rule.period ==
                 selection.last_kept.time_since_epoch() / rule.period)
-            return false;
+            return {false, i};
 
         selection.kept_any = true;
         selection.last_kept = t;
-        return true;
+        return {true, i};
     }
 
     if (default_action_ == protobuf::LogRule::OMIT)
-        return false;
+        return {false, -1};
 
     selection.kept_any = true;
     selection.last_kept = t;
+    return {true, -1};
+}
+
+bool goby::middleware::log::LogRules::keep(Selection& selection, const LogEntry& entry,
+                                           std::unique_ptr<LogEntry>& trimmed)
+{
+    trimmed.reset();
+    auto [kept, rule] = decide(selection, entry.timestamp());
+    if (!kept || rule < 0 || rules_[rule].cfg.omit_field_size() == 0)
+        return kept;
+
+    if (const FieldOmitter* o = omitter(selection, rule, entry))
+        trimmed = trim(*o, entry);
     return true;
+}
+
+const goby::middleware::log::FieldOmitter*
+goby::middleware::log::LogRules::omitter(Selection& selection, int rule, const LogEntry& entry)
+{
+    auto it = selection.omitters.find(rule);
+    if (it != selection.omitters.end())
+        return it->second.get();
+
+    const std::string loc = "rule[" + std::to_string(rule) + "]: ";
+    const std::string what = entry.type() + " on " + std::string(entry.group());
+    std::unique_ptr<FieldOmitter> o;
+    const google::protobuf::Descriptor* desc = nullptr;
+    if (entry.scheme() != MarshallingScheme::PROTOBUF && entry.scheme() != MarshallingScheme::DCCL)
+    {
+        glog.is_warn() && glog << loc << "omit_field applies only to PROTOBUF and DCCL; keeping "
+                               << what << " (scheme "
+                               << MarshallingScheme::to_string(entry.scheme()) << ") unchanged"
+                               << std::endl;
+    }
+    else if (!(desc = dccl::DynamicProtobufManager::find_descriptor(entry.type())))
+    {
+        glog.is_warn() && glog << loc << "unknown Protobuf type; keeping " << what << " unchanged"
+                               << std::endl;
+    }
+    else
+    {
+        o.reset(new FieldOmitter(desc, rules_[rule].cfg.omit_field()));
+        for (const auto& e : o->errors())
+            glog.is_warn() && glog << loc << what << ": " << e << "; not removed" << std::endl;
+        if (o->empty())
+            o.reset();
+    }
+
+    return selection.omitters.emplace(rule, std::move(o)).first->second.get();
+}
+
+std::unique_ptr<goby::middleware::log::LogEntry>
+goby::middleware::log::LogRules::trim(const FieldOmitter& omitter, const LogEntry& entry)
+{
+    using DCCLHelper = SerializerParserHelper<google::protobuf::Message, MarshallingScheme::DCCL>;
+    const auto& data = entry.data();
+    std::vector<unsigned char> trimmed;
+    bool removed = false;
+    try
+    {
+        if (entry.scheme() == MarshallingScheme::PROTOBUF)
+        {
+            std::unique_ptr<google::protobuf::Message> msg(
+                dccl::DynamicProtobufManager::new_protobuf_message<google::protobuf::Message*>(
+                    omitter.descriptor()));
+            if (!msg->ParsePartialFromArray(data.data(), data.size()))
+                throw LogException("cannot parse");
+            removed = omitter.omit(*msg);
+            if (removed)
+            {
+                trimmed.resize(msg->ByteSizeLong());
+                msg->SerializePartialToArray(trimmed.data(), trimmed.size());
+            }
+        }
+        else
+        {
+            // a DCCL entry may hold several messages
+            auto begin = data.begin(), actual_end = data.begin();
+            while (begin != data.end())
+            {
+                auto msg = DCCLHelper::parse(begin, data.end(), actual_end, entry.type());
+                if (omitter.omit(*msg))
+                    removed = true;
+                auto bytes = DCCLHelper::serialize(*msg);
+                trimmed.insert(trimmed.end(), bytes.begin(), bytes.end());
+                begin = actual_end;
+            }
+        }
+    }
+    catch (const std::exception& e)
+    {
+        glog.is_warn() && glog << "Cannot remove fields from " << entry.type() << " on "
+                               << entry.group() << ", keeping it unchanged: " << e.what()
+                               << std::endl;
+        return nullptr;
+    }
+
+    if (!removed)
+        return nullptr;
+    return std::make_unique<LogEntry>(std::move(trimmed), entry.scheme(), entry.type(),
+                                      entry.group(), entry.timestamp());
 }

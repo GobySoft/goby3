@@ -153,13 +153,14 @@ void goby::apps::zeromq::LogWriter::write(const goby::middleware::log::LogEntry&
     if (!active())
         return;
 
-    if (selection && !rules_.keep(*selection, entry.timestamp()))
+    std::unique_ptr<goby::middleware::log::LogEntry> trimmed;
+    if (selection && !rules_.keep(*selection, entry, trimmed))
     {
         ++entries_omitted_;
         return;
     }
 
-    entry.serialize(out_.get(), ctx_);
+    (trimmed ? *trimmed : entry).serialize(out_.get(), ctx_);
     ++entries_written_;
 
     if (flush_interval_.count() > 0)

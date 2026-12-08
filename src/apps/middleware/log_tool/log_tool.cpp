@@ -372,19 +372,21 @@ goby::apps::middleware::LogTool::LogTool()
     {
         try
         {
-            goby::middleware::log::LogEntry log_entry;
-            log_entry.parse(&f_in_, log_context_);
+            goby::middleware::log::LogEntry parsed_entry;
+            parsed_entry.parse(&f_in_, log_context_);
             file_has_entries = true;
 
-            Route* r = rules_ ? &route(log_entry) : nullptr;
+            Route* r = rules_ ? &route(parsed_entry) : nullptr;
             if (r)
-                conditions_->update(*r->conditions, log_entry);
+                conditions_->update(*r->conditions, parsed_entry);
 
-            if (!check_regexes(log_entry))
+            if (!check_regexes(parsed_entry))
                 continue;
 
-            if (r && !rules_->keep(*r->selection, log_entry.timestamp()))
+            std::unique_ptr<goby::middleware::log::LogEntry> trimmed;
+            if (r && !rules_->keep(*r->selection, parsed_entry, trimmed))
                 continue;
+            goby::middleware::log::LogEntry& log_entry = trimmed ? *trimmed : parsed_entry;
 
             if (app_cfg().format() == protobuf::LogConvertToolConfig::GOBY)
             {

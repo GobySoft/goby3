@@ -23,7 +23,9 @@
 
 // Exercises the rule engine behind goby_logger's (and goby log convert's) rules, without any
 // transport: LogConditions are fed messages directly (as JSON, or as encoded log entries),
-// and LogRules::keep() is called with explicit or warped SystemClock times.
+// and LogRules::keep() is called with explicit or warped SystemClock times. test_omit_field()
+// checks that a rule's omit_field removes optional fields from the PROTOBUF and DCCL entries it
+// keeps, and leaves everything else as it was.
 
 #include <chrono>
 #include <cstdlib>
@@ -37,9 +39,12 @@
 
 #include "goby/middleware/log/log_entry.h"
 #include "goby/middleware/log/rules.h"
+#include "goby/middleware/marshalling/dccl.h"
 #include "goby/middleware/marshalling/interface.h"
+#include "goby/middleware/protobuf/frontseat_data.pb.h"
 #include "goby/middleware/protobuf/geographic.pb.h"
 #include "goby/middleware/protobuf/logger.pb.h"
+#include "goby/test/unit/middleware/log_rules/test.pb.h"
 #include "goby/time/simulation.h"
 #include "goby/time/system_clock.h"
 #include "goby/util/debug_logger.h"
@@ -209,6 +214,10 @@ void test_validation()
     check_rule_errors({R"(group_regex: "(")"}, 1, "invalid group_regex");
     check_rule_errors({R"(when: "nope" unless: "both")", R"(action: OMIT max_frequency: 2)"}, 3,
                       "unknown condition");
+    check_rule_errors({R"(omit_field: "name" omit_field: "pose.pitch")"}, 0, "");
+    check_rule_errors({R"(action: OMIT omit_field: "name")"}, 1, "only to INCLUDE");
+    check_rule_errors({R"(omit_field: "pose..pitch")"}, 1, "not a dotted path");
+    check_rule_errors({R"(omit_field: "log[0].error")"}, 1, "not a dotted path");
 }
 
 // The first rule that matches and applies decides; otherwise default_action
@@ -507,6 +516,222 @@ void test_deferred_type_check()
     CHECK(!deferred.valid(1));
 }
 
+template <typename Msg> log::LogEntry protobuf_entry(const Msg& msg, const std::string& group)
+{
+    std::vector<unsigned char> data(msg.ByteSizeLong());
+    msg.SerializePartialToArray(data.data(), data.size());
+    return log::LogEntry(data, MarshallingScheme::PROTOBUF, msg.GetDescriptor()->full_name(),
+                         DynamicGroup(group), at(1));
+}
+
+template <typename Msg> Msg parse_entry(const log::LogEntry& entry)
+{
+    CHECK(entry.scheme() == MarshallingScheme::PROTOBUF);
+    Msg msg;
+    CHECK(msg.ParsePartialFromArray(entry.data().data(), entry.data().size()));
+    return msg;
+}
+
+// omit_field: the rule that keeps an entry removes its optional fields; entries kept by another
+// rule or the default action, and those without any of the fields, are kept unchanged
+void test_omit_field()
+{
+    using goby::middleware::frontseat::protobuf::NodeStatus;
+    namespace tpb = goby::test::middleware::log_rules::protobuf;
+
+    // paths resolved against a type; those that cannot be removed are reported and skipped
+    {
+        google::protobuf::RepeatedPtrField<std::string> paths;
+        for (auto p : {"name", "pose.pitch", "local_fix.z", "time", "global_fix", "no_such",
+                       "name.x", "pose.yaw"})
+            *paths.Add() = p;
+        log::FieldOmitter o(NodeStatus::descriptor(), paths);
+        for (const auto& e : o.errors()) std::cout << "omitter: " << e << std::endl;
+        CHECK(!o.empty());
+        CHECK(o.errors().size() == 5);
+        CHECK(o.errors()[0] == "omit_field 'time': 'time' is required");
+        CHECK(o.errors()[1] == "omit_field 'global_fix': 'global_fix' is required");
+        CHECK(o.errors()[2].find("has no field 'no_such'") != std::string::npos);
+        CHECK(o.errors()[3] == "omit_field 'name.x': 'name' is not a message");
+        CHECK(o.errors()[4].find("EulerAngles has no field 'yaw'") != std::string::npos);
+
+        google::protobuf::RepeatedPtrField<std::string> repeated;
+        *repeated.Add() = "log";
+        log::FieldOmitter r(protobuf::LoggerStatus::descriptor(), repeated);
+        CHECK(r.empty());
+        CHECK(r.errors().front() == "omit_field 'log': 'log' is repeated");
+    }
+
+    NodeStatus status;
+    status.set_time(10);
+    status.set_name("auv");
+    status.mutable_global_fix()->set_lat(41);
+    status.mutable_global_fix()->set_lon(-70);
+    status.mutable_local_fix()->set_x(1);
+    status.mutable_local_fix()->set_y(2);
+    status.mutable_local_fix()->set_z(3);
+    status.mutable_pose()->set_heading(90);
+    status.mutable_pose()->set_pitch(5);
+    status.mutable_speed()->set_over_ground(1.5);
+
+    LogConditions conds(conditions({logging_cond}));
+    LogRules r(rules({
+                   R"(group_regex: "plain")",
+                   R"(group_regex: "nav" omit_field: "name" omit_field: "pose.pitch"
+                      omit_field: "local_fix.z" omit_field: "time")",
+                   R"(group_regex: "status" omit_field: "log.error")",
+                   R"(group_regex: "dccl|json" omit_field: "debug")",
+                   R"(group_regex: "unknown" omit_field: "x")",
+                   R"(group_regex: "logged" when: "logging" omit_field: "name")",
+               }),
+               LogRule::INCLUDE, conds);
+    for (const auto& e : r.errors()) std::cout << "rules: " << e << std::endl;
+    CHECK(r.errors().empty());
+
+    auto keep = [&](const log::LogEntry& entry, std::unique_ptr<log::LogEntry>& trimmed)
+    { return r.keep(r.select(entry.scheme(), entry.group(), entry.type()), entry, trimmed); };
+
+    // the omitted fields are gone, the rest (including the required 'time', which cannot be
+    // removed) is unchanged, and so are the entry's scheme, type, group and time
+    {
+        auto entry = protobuf_entry(status, "nav");
+        std::unique_ptr<log::LogEntry> trimmed;
+        CHECK(keep(entry, trimmed));
+        CHECK(trimmed);
+        CHECK(trimmed->scheme() == entry.scheme());
+        CHECK(trimmed->type() == entry.type());
+        CHECK(std::string(trimmed->group()) == "nav");
+        CHECK(trimmed->timestamp() == entry.timestamp());
+
+        auto expected = status;
+        expected.clear_name();
+        expected.mutable_pose()->clear_pitch();
+        expected.mutable_local_fix()->clear_z();
+        auto got = parse_entry<NodeStatus>(*trimmed);
+        std::cout << "trimmed: " << got.ShortDebugString() << std::endl;
+        CHECK(got.SerializeAsString() == expected.SerializeAsString());
+        CHECK(got.IsInitialized());
+        CHECK(trimmed->data().size() < entry.data().size());
+
+        // the entry given is untouched
+        CHECK(parse_entry<NodeStatus>(entry).has_name());
+    }
+
+    // none of the fields present: kept as it is, without re-encoding
+    {
+        auto bare = status;
+        bare.clear_name();
+        bare.clear_local_fix();
+        bare.mutable_pose()->clear_pitch();
+        std::unique_ptr<log::LogEntry> trimmed(new log::LogEntry);
+        CHECK(keep(protobuf_entry(bare, "nav"), trimmed));
+        CHECK(!trimmed);
+    }
+
+    // kept by a rule without omit_field, or by the default action: unchanged
+    for (auto group : {"plain", "other"})
+    {
+        std::unique_ptr<log::LogEntry> trimmed;
+        CHECK(keep(protobuf_entry(status, group), trimmed));
+        CHECK(!trimmed);
+    }
+
+    // through a repeated message: removed from every element
+    {
+        protobuf::LoggerStatus ls;
+        for (auto name : {"primary", "a", "b"})
+        {
+            auto* l = ls.add_log();
+            l->set_name(name);
+            l->set_logging(true);
+            l->set_error("disk full");
+        }
+        ls.mutable_log(1)->clear_error();
+        std::unique_ptr<log::LogEntry> trimmed;
+        CHECK(keep(protobuf_entry(ls, "status"), trimmed));
+        CHECK(trimmed);
+        auto got = parse_entry<protobuf::LoggerStatus>(*trimmed);
+        CHECK(got.log_size() == 3);
+        for (const auto& l : got.log()) CHECK(!l.has_error() && l.has_name());
+    }
+
+    // DCCL: each of the messages in the entry is decoded, trimmed and re-encoded
+    {
+        using DCCL = SerializerParserHelper<tpb::Reading, MarshallingScheme::DCCL>;
+        std::vector<unsigned char> data;
+        for (int n : {1, 2})
+        {
+            tpb::Reading reading;
+            reading.set_n(n);
+            reading.set_debug(100 + n);
+            reading.set_value(200 + n);
+            auto bytes = DCCL::serialize(reading);
+            data.insert(data.end(), bytes.begin(), bytes.end());
+        }
+        log::LogEntry entry(data, MarshallingScheme::DCCL, tpb::Reading::descriptor()->full_name(),
+                            DynamicGroup("dccl"), at(1));
+        std::unique_ptr<log::LogEntry> trimmed;
+        CHECK(keep(entry, trimmed));
+        CHECK(trimmed);
+
+        const auto& out = trimmed->data();
+        auto begin = out.begin(), end = out.begin();
+        std::vector<tpb::Reading> got;
+        while (begin != out.end())
+        {
+            got.push_back(*DCCL::parse(begin, out.end(), end));
+            begin = end;
+        }
+        CHECK(got.size() == 2);
+        for (int i : {0, 1})
+        {
+            std::cout << "dccl: " << got[i].ShortDebugString() << std::endl;
+            CHECK(got[i].n() == i + 1);
+            CHECK(!got[i].has_debug());
+            CHECK(got[i].value() == 201 + i);
+        }
+    }
+
+    // schemes other than PROTOBUF and DCCL, and unknown types, are kept unchanged
+    {
+        std::string json = R"({"debug": 1})";
+        log::LogEntry json_entry(std::vector<unsigned char>(json.begin(), json.end()),
+                                 MarshallingScheme::JSON, "Reading", DynamicGroup("json"), at(1));
+        std::unique_ptr<log::LogEntry> trimmed;
+        CHECK(keep(json_entry, trimmed));
+        CHECK(!trimmed);
+
+        log::LogEntry unknown({1, 2, 3}, MarshallingScheme::PROTOBUF, "no.such.Type",
+                              DynamicGroup("unknown"), at(1));
+        CHECK(keep(unknown, trimmed));
+        CHECK(!trimmed);
+    }
+
+    // a rule with when: removes fields only while it applies
+    {
+        std::unique_ptr<log::LogEntry> trimmed;
+        CHECK(keep(protobuf_entry(status, "logged"), trimmed));
+        CHECK(!trimmed);
+        feed(conds, request_entry(protobuf::LoggerRequest::START_LOGGING));
+        CHECK(keep(protobuf_entry(status, "logged"), trimmed));
+        CHECK(trimmed);
+        CHECK(!parse_entry<NodeStatus>(*trimmed).has_name());
+    }
+
+    // with max_frequency, entries outside the rate are omitted; those kept are trimmed
+    {
+        LogRules limited(rules({R"(max_frequency: 1 omit_field: "name")"}), LogRule::INCLUDE,
+                         conds);
+        auto entry = protobuf_entry(status, "nav");
+        auto& sel = limited.select(entry.scheme(), entry.group(), entry.type());
+        std::unique_ptr<log::LogEntry> trimmed;
+        CHECK(limited.keep(sel, entry, trimmed));
+        CHECK(trimmed);
+        CHECK(!limited.keep(sel, entry, trimmed));
+        CHECK(!trimmed);
+    }
+}
+
 int main(int /*argc*/, char* argv[])
 {
     goby::glog.add_stream(goby::util::logger::DEBUG1, &std::cerr);
@@ -520,6 +745,7 @@ int main(int /*argc*/, char* argv[])
     test_polygon();
     test_circle();
     test_deferred_type_check();
+    test_omit_field();
 
     std::cout << "all tests passed" << std::endl;
     return 0;
