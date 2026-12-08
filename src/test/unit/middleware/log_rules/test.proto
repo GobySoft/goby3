@@ -13,4 +13,7 @@ message Reading
     required int32 n = 1 [(dccl.field) = { min: 0 max: 1000 }];
     optional int32 debug = 2 [(dccl.field) = { min: 0 max: 1000 }];
     optional int32 value = 3 [(dccl.field) = { min: 0 max: 1000 }];
+    repeated int32 history = 4 [(dccl.field) = { min: 0 max: 1000 max_repeat: 4 }];
+    repeated int32 recent = 5
+        [(dccl.field) = { min: 0 max: 1000 min_repeat: 1 max_repeat: 4 }];
 }

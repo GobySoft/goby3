@@ -122,8 +122,8 @@ class LogConditions
 
 /// \brief Removes optional fields, named by dotted paths (e.g. "pose.pitch"), from messages of one Protobuf type
 ///
-/// A path through a repeated message removes the field from every element. Required and repeated
-/// fields are not removed, so the message stays valid.
+/// A path through a repeated message removes the field from every element. Required fields, and
+/// repeated fields with a (dccl.field).min_repeat, are not removed, so the message stays valid.
 class FieldOmitter
 {
   public:

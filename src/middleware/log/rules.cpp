@@ -27,6 +27,7 @@
 #include <google/protobuf/util/json_util.h>
 
 #include "dccl/dynamic_protobuf_manager.h"
+#include "dccl/option_extensions.pb.h"
 
 #include "goby/middleware/log/dccl_log_plugin.h"
 #include "goby/middleware/log/field_condition.h"
@@ -93,7 +94,7 @@ bool omit_path(google::protobuf::Message& msg,
     const auto* field = path[i];
     if (i + 1 == path.size())
     {
-        if (!refl->HasField(msg, field))
+        if (field->is_repeated() ? refl->FieldSize(msg, field) == 0 : !refl->HasField(msg, field))
             return false;
         refl->ClearField(&msg, field);
         return true;
@@ -144,10 +145,16 @@ goby::middleware::log::FieldOmitter::FieldOmitter(
                 error = d->full_name() + " has no field '" + name + "'";
         }
 
-        if (error.empty() && fields.back()->is_required())
-            error = "'" + fields.back()->name() + "' is required";
-        else if (error.empty() && fields.back()->is_repeated())
-            error = "'" + fields.back()->name() + "' is repeated";
+        if (error.empty())
+        {
+            const auto* leaf = fields.back();
+            const auto min_repeat = leaf->options().GetExtension(dccl::field).min_repeat();
+            if (leaf->is_required())
+                error = "'" + leaf->name() + "' is required";
+            else if (leaf->is_repeated() && min_repeat > 0)
+                error = "'" + leaf->name() + "' is repeated with (dccl.field).min_repeat " +
+                        std::to_string(min_repeat);
+        }
 
         if (error.empty())
             paths_.push_back(std::move(fields));

@@ -532,8 +532,9 @@ template <typename Msg> Msg parse_entry(const log::LogEntry& entry)
     return msg;
 }
 
-// omit_field: the rule that keeps an entry removes its optional fields; entries kept by another
-// rule or the default action, and those without any of the fields, are kept unchanged
+// omit_field: the rule that keeps an entry removes its optional fields (and repeated fields without
+// a DCCL min_repeat); entries kept by another rule or the default action, and those without any
+// of the fields, are kept unchanged
 void test_omit_field()
 {
     using goby::middleware::frontseat::protobuf::NodeStatus;
@@ -555,11 +556,21 @@ void test_omit_field()
         CHECK(o.errors()[3] == "omit_field 'name.x': 'name' is not a message");
         CHECK(o.errors()[4].find("EulerAngles has no field 'yaw'") != std::string::npos);
 
+        // repeated fields can be removed unless DCCL requires at least one element
         google::protobuf::RepeatedPtrField<std::string> repeated;
         *repeated.Add() = "log";
         log::FieldOmitter r(protobuf::LoggerStatus::descriptor(), repeated);
-        CHECK(r.empty());
-        CHECK(r.errors().front() == "omit_field 'log': 'log' is repeated");
+        CHECK(!r.empty());
+        CHECK(r.errors().empty());
+
+        google::protobuf::RepeatedPtrField<std::string> dccl_repeated;
+        *dccl_repeated.Add() = "history";
+        *dccl_repeated.Add() = "recent";
+        log::FieldOmitter d(tpb::Reading::descriptor(), dccl_repeated);
+        CHECK(!d.empty());
+        CHECK(d.errors().size() == 1);
+        CHECK(d.errors().front() ==
+              "omit_field 'recent': 'recent' is repeated with (dccl.field).min_repeat 1");
     }
 
     NodeStatus status;
@@ -580,9 +591,10 @@ void test_omit_field()
                    R"(group_regex: "nav" omit_field: "name" omit_field: "pose.pitch"
                       omit_field: "local_fix.z" omit_field: "time")",
                    R"(group_regex: "status" omit_field: "log.error")",
-                   R"(group_regex: "dccl|json" omit_field: "debug")",
+                   R"(group_regex: "dccl|json" omit_field: "debug" omit_field: "history")",
                    R"(group_regex: "unknown" omit_field: "x")",
                    R"(group_regex: "logged" when: "logging" omit_field: "name")",
+                   R"(group_regex: "status_all" omit_field: "log")",
                }),
                LogRule::INCLUDE, conds);
     for (const auto& e : r.errors()) std::cout << "rules: " << e << std::endl;
@@ -655,6 +667,21 @@ void test_omit_field()
         for (const auto& l : got.log()) CHECK(!l.has_error() && l.has_name());
     }
 
+    // a whole repeated field; an empty one is left as it is
+    {
+        protobuf::LoggerStatus ls;
+        auto* l = ls.add_log();
+        l->set_name("primary");
+        l->set_logging(true);
+        std::unique_ptr<log::LogEntry> trimmed;
+        CHECK(keep(protobuf_entry(ls, "status_all"), trimmed));
+        CHECK(trimmed);
+        CHECK(parse_entry<protobuf::LoggerStatus>(*trimmed).log_size() == 0);
+
+        CHECK(keep(protobuf_entry(protobuf::LoggerStatus(), "status_all"), trimmed));
+        CHECK(!trimmed);
+    }
+
     // DCCL: each of the messages in the entry is decoded, trimmed and re-encoded
     {
         using DCCL = SerializerParserHelper<tpb::Reading, MarshallingScheme::DCCL>;
@@ -665,6 +692,9 @@ void test_omit_field()
             reading.set_n(n);
             reading.set_debug(100 + n);
             reading.set_value(200 + n);
+            reading.add_history(n);
+            reading.add_history(n + 10);
+            reading.add_recent(300 + n);
             auto bytes = DCCL::serialize(reading);
             data.insert(data.end(), bytes.begin(), bytes.end());
         }
@@ -689,6 +719,8 @@ void test_omit_field()
             CHECK(got[i].n() == i + 1);
             CHECK(!got[i].has_debug());
             CHECK(got[i].value() == 201 + i);
+            CHECK(got[i].history_size() == 0);
+            CHECK(got[i].recent_size() == 1 && got[i].recent(0) == 301 + i);
         }
     }
 
