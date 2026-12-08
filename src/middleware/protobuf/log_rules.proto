@@ -96,4 +96,11 @@ message LogRule
             "INCLUDE only: keep the first entry in each 1/max_frequency second window (Hz), per "
             "scheme, group and type"
     ];
+    repeated string omit_field = 7 [
+        (goby.field).description =
+            "INCLUDE only: optional fields to remove from the PROTOBUF and DCCL messages this "
+            "rule keeps, as dotted paths, e.g. 'debug' or 'pose.pitch'. A path through a repeated "
+            "message removes the field from every element. Required fields, and repeated fields "
+            "with a (dccl.field).min_repeat, cannot be removed"
+    ];
 }

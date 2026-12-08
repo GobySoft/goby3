@@ -36,3 +36,7 @@ Guidance for Claude when working in this repository.
 ## Branches
 
 - Name a feature branch with a short description of the change followed by the release branch it targets: `add-goby-test-tool/3.0`, `fix-udpm-reassembly/3.1`.
+
+## Pull requests
+
+- When asked to build or implement something, open a pull request against the release branch it targets once the work is committed and pushed, without waiting to be asked.
