@@ -83,6 +83,8 @@ class LiaisonMap : public goby::zeromq::LiaisonContainer
     {
         LatLon position;
         std::chrono::steady_clock::time_point received;
+        std::uint64_t seq;
+        std::uint64_t follows;
     };
 
     struct Vehicle

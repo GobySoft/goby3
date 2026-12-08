@@ -368,6 +368,8 @@ message ProtobufMapConfig
                     "(degrees), speed (m/s), depth, altitude (m), pitch, roll (degrees), "
                     "type (a VehicleType name or number), ellipse_major, ellipse_minor "
                     "(semi-axes, m), ellipse_orientation (major axis bearing, degrees), "
+                    "time (seconds since 1970: a message older than the vehicle's newest "
+                    "position only adds to its track, in time order), "
                     "or any other name, which is shown as a column in the vehicle list"
             ];
             required string path = 2
