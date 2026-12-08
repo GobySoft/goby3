@@ -23,6 +23,7 @@
 - Fixed a crash (SIGSEGV) when a UDPM portal was destroyed while still receiving datagrams ([#540](https://github.com/GobySoft/goby3/pull/540)).
 - Fixed `goby_playback` publishing an entry it could not read (bad CRC, or cut short at the end of the file) as a message of the previous entry's group and type; such entries are now skipped. Fixed it never starting when `start_from_offset` was beyond the end of the log ([#542](https://github.com/GobySoft/goby3/pull/542)).
 - `goby_playback` no longer plays back terminate, health and logger requests, which the applications receiving the playback would act on. `omit_group_regex` (default `goby::(terminate|health|logger)::request`) sets the groups left out; an empty string plays back everything. `omit_type_filter` likewise leaves out types by scheme and regex ([#542](https://github.com/GobySoft/goby3/pull/542)).
+- Fixed the JANUS driver dropping broadcast packets, and its automatic ACK answering packets addressed to other nodes ([#483](https://github.com/GobySoft/goby3/pull/483)).
 
 ## Version 3.8.1
 
