@@ -93,7 +93,7 @@ class InterVehicleTransporterBase
     InterVehicleTransporterBase(InnerTransporter& inner)
         : InterfaceType(inner), PollerType(&this->inner())
     {
-        // handle request from Portal to omit or include metadata on future publications for a given data type
+        // handle request from Portal to omit or include metadata on future publications or subscriptions for a given data type
         this->inner()
             .template subscribe<intervehicle::groups::metadata_request,
                                 protobuf::SerializerMetadataRequest>(
@@ -101,6 +101,12 @@ class InterVehicleTransporterBase
                 {
                     glog.is_debug3() && glog << "Received DCCL metadata request: "
                                              << request.ShortDebugString() << std::endl;
+
+                    if (request.has_subscription_dccl_id())
+                    {
+                        _handle_subscription_metadata_request(request);
+                        return;
+                    }
 
                     switch (request.request())
                     {
@@ -418,6 +424,7 @@ class InterVehicleTransporterBase
 
         auto dccl_subscription =
             this->template _serialize_subscription<Data>(group, subscriber, action, desc);
+        _record_subscription(*dccl_subscription, _descriptor<Data>(desc));
         using intervehicle::protobuf::Subscription;
         // insert pending subscription
         auto subscription_publication = intervehicle::serialize_publication(
@@ -525,7 +532,8 @@ class InterVehicleTransporterBase
                                           ? intervehicle::protobuf::Subscription::SUBSCRIBE
                                           : intervehicle::protobuf::Subscription::UNSUBSCRIBE);
 
-        _set_protobuf_metadata<Data>(dccl_subscription->mutable_metadata(), desc);
+        if (!omit_subscription_metadata_.count(dccl_id))
+            _set_protobuf_metadata<Data>(dccl_subscription->mutable_metadata(), desc);
         *dccl_subscription->mutable_intervehicle() = subscriber.cfg().intervehicle();
         return dccl_subscription;
     }
@@ -575,6 +583,68 @@ class InterVehicleTransporterBase
             this->inner().template publish_dynamic<Data, MarshallingScheme::DCCL>(d, g);
             this->inner().template publish_dynamic<Data, MarshallingScheme::PROTOBUF>(d, g);
         };
+    }
+
+    template <typename Data>
+    static const google::protobuf::Descriptor* _descriptor(const google::protobuf::Descriptor* desc)
+    {
+        if constexpr (std::is_same_v<Data, google::protobuf::Message>)
+            return desc;
+        else
+            return Data::descriptor();
+    }
+
+    void _record_subscription(const intervehicle::protobuf::Subscription& subscription,
+                              const google::protobuf::Descriptor* desc)
+    {
+        auto& for_id = current_subscriptions_[subscription.dccl_id()];
+        if (subscription.action() == intervehicle::protobuf::Subscription::SUBSCRIBE)
+        {
+            auto& current = for_id[subscription.group()];
+            current.subscription = subscription;
+            current.subscription.clear_metadata();
+            current.desc = desc;
+        }
+        else
+        {
+            for_id.erase(subscription.group());
+            if (for_id.empty())
+                current_subscriptions_.erase(subscription.dccl_id());
+        }
+    }
+
+    void _handle_subscription_metadata_request(const protobuf::SerializerMetadataRequest& request)
+    {
+        auto dccl_id = request.subscription_dccl_id();
+        switch (request.request())
+        {
+            case protobuf::SerializerMetadataRequest::METADATA_INCLUDE:
+            {
+                // the portal can't decode data of this type until it has the metadata, so resend
+                // the current subscriptions now (unchanged, so they still match their pending acks)
+                if (!omit_subscription_metadata_.erase(dccl_id))
+                    break;
+                auto it = current_subscriptions_.find(dccl_id);
+                if (it == current_subscriptions_.end())
+                    break;
+                for (const auto& group_current : it->second)
+                {
+                    const auto& current = group_current.second;
+                    auto subscription = std::make_shared<intervehicle::protobuf::Subscription>(
+                        current.subscription);
+                    _set_protobuf_metadata<google::protobuf::Message>(
+                        subscription->mutable_metadata(), current.desc);
+                    goby::glog.is_debug1() &&
+                        goby::glog << "Resending subscription with DCCL metadata: "
+                                   << current.subscription.ShortDebugString() << std::endl;
+                    static_cast<Derived*>(this)->_publish_subscription(subscription);
+                }
+            }
+            break;
+            case protobuf::SerializerMetadataRequest::METADATA_EXCLUDE:
+                omit_subscription_metadata_.insert(dccl_id);
+                break;
+        }
     }
 
     // desc is only used (and required) when Data is google::protobuf::Message
@@ -681,6 +751,18 @@ class InterVehicleTransporterBase
     // map of Protobuf names where we can omit metadata on publication
     std::set<std::string> omit_publish_metadata_;
     std::map<std::string, goby::time::SteadyClock::time_point> last_publish_metadata_time_;
+
+    // DCCL ids where we can omit metadata on subscription, kept apart from omit_publish_metadata_
+    // as older portals only ever request it be omitted for publications
+    std::set<unsigned> omit_subscription_metadata_;
+
+    struct CurrentSubscription
+    {
+        intervehicle::protobuf::Subscription subscription; // as last sent, without metadata
+        const google::protobuf::Descriptor* desc{nullptr};
+    };
+    // DCCL id -> group -> subscription, to resend with metadata on request
+    std::map<unsigned, std::map<std::uint32_t, CurrentSubscription>> current_subscriptions_;
 };
 
 /// \brief Implements the forwarder concept for the intervehicle layer
@@ -738,16 +820,20 @@ class InterVehicleForwarder
     {
         try
         {
-            this->inner()
-                .template publish<intervehicle::groups::modem_subscription_forward_tx,
-                                  intervehicle::protobuf::Subscription,
-                                  MarshallingScheme::PROTOBUF>(
-                    this->_set_up_subscribe(func, group, subscriber, action, desc));
+            _publish_subscription(this->_set_up_subscribe(func, group, subscriber, action, desc));
         }
         catch (const InvalidUnsubscription& e)
         {
             goby::glog.is_warn() && goby::glog << e.what() << std::endl;
         }
+    }
+
+    void _publish_subscription(std::shared_ptr<intervehicle::protobuf::Subscription> subscription)
+    {
+        this->inner()
+            .template publish<intervehicle::groups::modem_subscription_forward_tx,
+                              intervehicle::protobuf::Subscription, MarshallingScheme::PROTOBUF>(
+                subscription);
     }
 
     int _poll(std::unique_ptr<std::unique_lock<std::mutex>>& lock) { return 0; }
@@ -814,15 +900,18 @@ class InterVehiclePortal
     {
         try
         {
-            auto dccl_subscription = this->_set_up_subscribe(func, group, subscriber, action, desc);
-
-            this->innermost().template publish<intervehicle::groups::modem_subscription_forward_tx>(
-                dccl_subscription);
+            _publish_subscription(this->_set_up_subscribe(func, group, subscriber, action, desc));
         }
         catch (const InvalidUnsubscription& e)
         {
             goby::glog.is_warn() && goby::glog << e.what() << std::endl;
         }
+    }
+
+    void _publish_subscription(std::shared_ptr<intervehicle::protobuf::Subscription> subscription)
+    {
+        this->innermost().template publish<intervehicle::groups::modem_subscription_forward_tx>(
+            subscription);
     }
 
     int _poll(std::unique_ptr<std::unique_lock<std::mutex>>& lock)

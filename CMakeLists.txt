@@ -51,7 +51,7 @@ if ("${CMAKE_CXX_COMPILER_ID}" MATCHES "Clang")
 endif()
 
 set(GOBY_VERSION_MAJOR "3")
-set(GOBY_VERSION_MINOR "7")
+set(GOBY_VERSION_MINOR "9")
 set(GOBY_VERSION_PATCH "0")
 
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/.git")
@@ -68,17 +68,39 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/.git")
    endif()
 
    string(REPLACE "~" "_" GOBY_GIT_VERSION ${GOBY_VERSION_MAJOR}.${GOBY_VERSION_MINOR}.${GOBY_VERSION_PATCH})
-   # this fails (e.g. tag not present) on a shallow clone that hasn't fetched tags,
-   # so fall back to a rev count of 0 rather than aborting the configure
-   execute_process(COMMAND git rev-list ${GOBY_GIT_VERSION}..HEAD --count
+
+   execute_process(COMMAND git rev-parse -q --verify "refs/tags/${GOBY_GIT_VERSION}"
      WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
-     OUTPUT_VARIABLE GOBY_REVS_SINCE_TAG
-     RESULT_VARIABLE GOBY_REVS_SINCE_TAG_RESULT
-     ERROR_QUIET
-     OUTPUT_STRIP_TRAILING_WHITESPACE)
-   if(NOT GOBY_REVS_SINCE_TAG_RESULT EQUAL 0 OR "${GOBY_REVS_SINCE_TAG}" STREQUAL "")
-     message(STATUS "Could not determine revisions since tag ${GOBY_GIT_VERSION} (shallow clone without tags?); defaulting to 0")
-     set(GOBY_REVS_SINCE_TAG "0")
+     RESULT_VARIABLE GOBY_VERSION_TAG_MISSING
+     OUTPUT_QUIET ERROR_QUIET)
+
+   if(GOBY_VERSION_TAG_MISSING)
+     # the version is bumped ahead of its tag when an ABI break moves development to a new
+     # minor series, so count from the last release and sort before the coming one ("~")
+     execute_process(COMMAND git describe --tags --abbrev=0 --match "3.*"
+       WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+       OUTPUT_VARIABLE GOBY_BASE_TAG
+       OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+     set(GOBY_REVS_SEPARATOR "~")
+   else()
+     set(GOBY_BASE_TAG "${GOBY_GIT_VERSION}")
+     set(GOBY_REVS_SEPARATOR "+")
+   endif()
+
+   # a shallow clone that hasn't fetched tags has no base tag, so fall back to a rev count of 0
+   set(GOBY_REVS_SINCE_TAG "0")
+   if(GOBY_BASE_TAG)
+     execute_process(COMMAND git rev-list ${GOBY_BASE_TAG}..HEAD --count
+       WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+       OUTPUT_VARIABLE GOBY_REVS_SINCE_BASE_TAG
+       RESULT_VARIABLE GOBY_REVS_SINCE_TAG_RESULT
+       ERROR_QUIET
+       OUTPUT_STRIP_TRAILING_WHITESPACE)
+     if(GOBY_REVS_SINCE_TAG_RESULT EQUAL 0 AND NOT "${GOBY_REVS_SINCE_BASE_TAG}" STREQUAL "")
+       set(GOBY_REVS_SINCE_TAG "${GOBY_REVS_SINCE_BASE_TAG}")
+     endif()
+   else()
+     message(STATUS "No release tag found (shallow clone without tags?); counting 0 revisions since it")
    endif()
       
    execute_process(COMMAND git diff-index --quiet HEAD
@@ -89,11 +111,11 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/.git")
    else()
      set(GOBY_DIRTY_REV_STRING "-dirty")
    endif()
-   set(GOBY_VERSION_PATCH "${GOBY_VERSION_PATCH}+${GOBY_REVS_SINCE_TAG}+g${GOBY_LAST_REV}${GOBY_DIRTY_REV_STRING}")
+   set(GOBY_VERSION_PATCH "${GOBY_VERSION_PATCH}${GOBY_REVS_SEPARATOR}${GOBY_REVS_SINCE_TAG}+g${GOBY_LAST_REV}${GOBY_DIRTY_REV_STRING}")
    
 else()
    message(STATUS "Compiling from release tarball (${GOBY_VERSION_MAJOR}.${GOBY_VERSION_MINOR}.${GOBY_VERSION_PATCH}).")
-   set(GOBY_VERSION_DATE "2026.11.12")
+   set(GOBY_VERSION_DATE "2026.12.03")
 endif()
 
 set(GOBY_VERSION "${GOBY_VERSION_MAJOR}.${GOBY_VERSION_MINOR}.${GOBY_VERSION_PATCH}")
@@ -102,16 +124,21 @@ set(GOBY_VERSION "${GOBY_VERSION_MAJOR}.${GOBY_VERSION_MINOR}.${GOBY_VERSION_PAT
 ## remove the second '+' (combine revision and hash)
 string(REGEX REPLACE "\\+(g[0-9a-f]+)" "\\1" GOBY_VERSION_PATCH_JULIA_TMP "${GOBY_VERSION_PATCH}")
 ## remove remaining '-' (e.g., '-dirty' -> 'dirty')
-string(REPLACE "-" "" GOBY_VERSION_PATCH_JULIA "${GOBY_VERSION_PATCH_JULIA_TMP}")
+string(REPLACE "-" "" GOBY_VERSION_PATCH_JULIA_TMP "${GOBY_VERSION_PATCH_JULIA_TMP}")
+## a build ahead of its release is a pre-release (e.g. '0~12gabc1234' -> '0-12gabc1234')
+string(REPLACE "~" "-" GOBY_VERSION_PATCH_JULIA "${GOBY_VERSION_PATCH_JULIA_TMP}")
 
 # PEP 440 allows only one '+' (introducing the local version) and no '-' within it
 ## replace the second '+' with '.' (e.g. '1+12+gabc1234' -> '1+12.gabc1234')
 string(REGEX REPLACE "\\+(g[0-9a-f]+)" ".\\1" GOBY_VERSION_PATCH_PYTHON_TMP "${GOBY_VERSION_PATCH}")
 ## replace remaining '-' with '.' (e.g. '-dirty' -> '.dirty')
-string(REPLACE "-" "." GOBY_VERSION_PATCH_PYTHON "${GOBY_VERSION_PATCH_PYTHON_TMP}")
+string(REPLACE "-" "." GOBY_VERSION_PATCH_PYTHON_TMP "${GOBY_VERSION_PATCH_PYTHON_TMP}")
+## a build ahead of its release is a dev release (e.g. '0~12.gabc1234' -> '0.dev12+gabc1234')
+string(REGEX REPLACE "~([0-9]+)\\." ".dev\\1+" GOBY_VERSION_PATCH_PYTHON "${GOBY_VERSION_PATCH_PYTHON_TMP}")
 
-# give Goby 1 series a few more soversions
-set(GOBY_SOVERSION "30")
+# Patch releases keep the ABI (enforced by scripts/abi_check.sh), so an ABI break needs a new
+# minor version and with it a new SONAME
+set(GOBY_SOVERSION "${GOBY_VERSION_MAJOR}.${GOBY_VERSION_MINOR}")
 
 # Increment on changes to internal DCCL messages
 set(GOBY_INTERVEHICLE_API_VERSION "1")
@@ -237,6 +264,9 @@ configure_file(${goby_SRC_DIR}/share/Goby.jl/Project.toml ${goby_SHARE_DIR}/goby
 # the tests keep passing against the previous version of the generator
 file(GLOB GOBY_JULIA_SOURCES ${goby_SRC_DIR}/share/Goby.jl/src/*.jl)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${GOBY_JULIA_SOURCES})
+# likewise for the Liaison docroot's scripts and styles
+file(GLOB GOBY_LIAISON_WEB_SOURCES ${goby_SRC_DIR}/share/liaison/js/*.js ${goby_SRC_DIR}/share/liaison/css/*.css)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${GOBY_LIAISON_WEB_SOURCES})
 
 ## Julia bindings (see src/share/Goby.jl and src/middleware/languages/julia)
 include(GobyJulia)

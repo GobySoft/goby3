@@ -6,6 +6,14 @@ incoming = /var/cache/archive/continuous/mini-dinstall/incoming
 allow_unsigned_uploads = 0
 post_upload_command = ssh continuous_upload@packages.gobysoft.org /usr/bin/mini-dinstall --batch
 
+# as gobysoft-continuous, but leaves the upload in incoming for a later mini-dinstall run
+[gobysoft-continuous-queue]
+login = continuous_upload
+fqdn = packages.gobysoft.org
+method = scp
+incoming = /var/cache/archive/continuous/mini-dinstall/incoming
+allow_unsigned_uploads = 0
+
 [gobysoft-release]
 login = release_upload
 fqdn = packages.gobysoft.org
@@ -14,3 +22,11 @@ incoming = /var/cache/archive/release/mini-dinstall/incoming
 allow_unsigned_uploads = 0
 post_upload_command = ssh release_upload@packages.gobysoft.org /usr/bin/mini-dinstall --batch
 
+
+# as gobysoft-release, but leaves the upload in incoming for a later mini-dinstall run
+[gobysoft-release-queue]
+login = release_upload
+fqdn = packages.gobysoft.org
+method = scp
+incoming = /var/cache/archive/release/mini-dinstall/incoming
+allow_unsigned_uploads = 0

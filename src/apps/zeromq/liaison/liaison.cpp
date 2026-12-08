@@ -68,7 +68,11 @@
 #endif
 #include "goby/util/dccl_compat.h"
 
-#include "liaison_wt_thread.h" // for Liaiso...
+#include "liaison_commander.h"      // for CommanderExternalData
+#include "liaison_map_store.h"      // for MapStore
+#include "liaison_map_subscriber.h" // for MapSubscriber
+#include "liaison_map_view.h"       // for MapProfiles
+#include "liaison_wt_thread.h"      // for Liaiso...
 
 namespace Wt
 {
@@ -98,6 +102,8 @@ class Liaison : public goby::zeromq::MultiThreadApplication<protobuf::LiaisonCon
     {
         terminating_ = true;
         wt_server_.stop();
+        map_subscriber_.reset();
+        commander_external_data_.reset();
     }
 
     void loop() override;
@@ -109,6 +115,11 @@ class Liaison : public goby::zeromq::MultiThreadApplication<protobuf::LiaisonCon
 
   private:
     Wt::WServer wt_server_;
+    std::shared_ptr<MapStore> map_store_;
+    std::shared_ptr<MapOutbox> map_outbox_;
+    std::shared_ptr<MapProfiles> map_profiles_;
+    std::unique_ptr<MapSubscriber> map_subscriber_;
+    std::unique_ptr<CommanderExternalData> commander_external_data_;
     std::atomic<bool> terminating_{false};
     std::function<void()> expire_sessions_;
 };
@@ -141,7 +152,20 @@ int main(int argc, char* argv[])
         }
     }
 
-    int return_value = goby::run<goby::apps::zeromq::Liaison>(argc, argv);
+    goby::middleware::ProtobufConfigurator<goby::apps::zeromq::protobuf::LiaisonConfig>
+        configurator(argc, argv);
+
+    // before goby::run starts any thread: a library registers its descriptors as it is loaded,
+    // which races descriptor lookups on threads that are already running
+    for (const auto& lib : configurator.cfg().load_shared_library())
+    {
+        glog.is(VERBOSE) && glog << "Loading shared library: " << lib << std::endl;
+        if (!dccl::DynamicProtobufManager::load_from_shared_lib(lib))
+            glog.is(DIE) && glog << "Failed to load shared library: " << lib
+                                 << " (dlerror: " << dlerror() << ")" << std::endl;
+    }
+
+    int return_value = goby::run<goby::apps::zeromq::Liaison>(configurator);
     //    dccl::DynamicProtobufManager::protobuf_shutdown();
 
     for (auto& plugin_handle : goby::apps::zeromq::LiaisonWtThread::plugin_handles_)
@@ -153,23 +177,6 @@ int main(int argc, char* argv[])
 goby::apps::zeromq::Liaison::Liaison()
 //    : MultiThreadApplication<protobuf::LiaisonConfig>(10*boost::units::si::hertz)
 {
-    // load all shared libraries
-    for (int i = 0, n = cfg().load_shared_library_size(); i < n; ++i)
-    {
-        glog.is(VERBOSE) && glog << "Loading shared library: " << cfg().load_shared_library(i)
-                                 << std::endl;
-
-        void* handle =
-            dccl::DynamicProtobufManager::load_from_shared_lib(cfg().load_shared_library(i));
-
-        if (!handle)
-        {
-            glog.is(DIE) &&
-                glog << "Failed to load shared library: " << cfg().load_shared_library(i)
-                     << " (dlerror: " << dlerror() << ")" << std::endl;
-        }
-    }
-
     // load all .proto files
     dccl::DynamicProtobufManager::enable_compilation();
     for (int i = 0, n = cfg().load_proto_file_size(); i < n; ++i)
@@ -185,6 +192,28 @@ goby::apps::zeromq::Liaison::Liaison()
             if (iter->path().extension().string() == ".proto")
 
                 load_proto_file(iter->path().string());
+        }
+    }
+
+    // from startup, so data that arrives before Commander is opened is there to load
+    if (cfg().add_commander_tab() && CommanderExternalData::configured(cfg()))
+        commander_external_data_ = std::make_unique<CommanderExternalData>(cfg());
+
+    // from startup, so a page opened later shows the tracks from before it
+    if (cfg().add_map_tab())
+    {
+        map_store_ = std::make_shared<MapStore>(cfg().pb_map_config());
+        map_outbox_ = std::make_shared<MapOutbox>();
+        map_subscriber_ = std::make_unique<MapSubscriber>(cfg(), map_store_, map_outbox_);
+        try
+        {
+            map_profiles_ = std::make_shared<MapProfiles>(MapProfiles::default_file());
+        }
+        catch (const std::exception& e)
+        {
+            glog.is_warn() && glog << "Liaison Map: profiles are disabled, as "
+                                   << MapProfiles::default_file()
+                                   << " could not be opened: " << e.what() << std::endl;
         }
     }
 
@@ -205,7 +234,7 @@ goby::apps::zeromq::Liaison::Liaison()
             throw(std::runtime_error("No valid docroot found for Goby Liaison. Set docroot to the "
                                      "valid path to what is normally /usr/share/goby/liaison"));
 
-        std::string static_resources = "/css,/fonts,/images,/resources,/leaflet,/tiles";
+        std::string static_resources = "/css,/fonts,/images,/resources,/leaflet,/tiles,/js";
 
         // docroot wt_config.xml points WLeafletMap at the bundled Leaflet, so the map works offline
         std::string wt_config_param;
@@ -235,7 +264,10 @@ goby::apps::zeromq::Liaison::Liaison()
         wt_server_.addEntryPoint(
             Wt::EntryPointType::Application,
             [this](const Wt::WEnvironment& env) -> std::unique_ptr<Wt::WApplication>
-            { return std::make_unique<LiaisonWtThread>(env, this->cfg()); });
+            {
+                return std::make_unique<LiaisonWtThread>(env, this->cfg(), map_store_, map_outbox_,
+                                                         map_profiles_);
+            });
 
         if (!wt_server_.start())
         {

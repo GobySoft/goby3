@@ -23,8 +23,7 @@ message SerializerTransporterKey
     required string type = 2;
     required string group = 3;
     optional uint32 group_numeric = 4;
-    optional uint64 serialize_time = 5
-        [(dccl.field) = {units {prefix: "micro" base_dimensions: "T"}}];
+    optional uint64 serialize_time = 5 [(dccl.field).udunits = "microsecond"];
     optional TransporterConfig cfg = 10;
     optional SerializerProtobufMetadata metadata = 20;
 }
@@ -45,4 +44,8 @@ message SerializerMetadataRequest
         METADATA_EXCLUDE = 2; // we already have the metadata
     }
     required Request request = 2;
+
+    // set if the request is for the metadata of intervehicle Subscriptions to this DCCL id,
+    // rather than for publications of key.type
+    optional uint32 subscription_dccl_id = 3;
 }

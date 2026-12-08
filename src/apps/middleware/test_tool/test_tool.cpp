@@ -26,6 +26,10 @@
 #include <csignal>
 #include <fstream>
 #include <iostream>
+#include <map>
+
+#include <sys/ioctl.h>
+#include <unistd.h>
 
 #include <boost/units/systems/si.hpp>
 
@@ -213,6 +217,72 @@ make_endpoints(const goby::apps::middleware::protobuf::TestFile& file,
     }
     return endpoints;
 }
+
+// Writes each part of the report as it finishes; on a terminal, a status line names the run in
+// progress
+class ProgressPrinter
+{
+  public:
+    explicit ProgressPrinter(bool status_line) : status_line_(status_line) {}
+
+    void print(const std::string& text)
+    {
+        clear_status();
+        std::cout << text;
+        draw_status();
+        std::cout << std::flush;
+    }
+
+    void run_started(int index, const std::string& name)
+    {
+        running_[index] = name;
+        clear_status();
+        draw_status();
+        std::cout << std::flush;
+    }
+
+    void run_done(int index, const goby::middleware::protobuf::PubSubTestRunReport& run)
+    {
+        running_.erase(index);
+        print(PubSubTestRunner::render_run_human(run, index));
+    }
+
+    void finish()
+    {
+        running_.clear();
+        clear_status();
+        std::cout << std::flush;
+    }
+
+  private:
+    void clear_status()
+    {
+        if (status_shown_)
+            std::cout << "\r\033[K";
+        status_shown_ = false;
+    }
+
+    void draw_status()
+    {
+        if (!status_line_ || running_.empty())
+            return;
+        const auto& first = *running_.begin();
+        std::string line =
+            "  [" + std::to_string(first.first + 1) + "] " + first.second + " ... running";
+        if (running_.size() > 1)
+            line += " (and " + std::to_string(running_.size() - 1) + " more)";
+        // a wrapped line could not be cleared with \r
+        winsize ws{};
+        if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == 0 && ws.ws_col > 1 && line.size() >= ws.ws_col)
+            line.resize(ws.ws_col - 1);
+        std::cout << line;
+        status_shown_ = true;
+    }
+
+    bool status_line_;
+    bool status_shown_{false};
+    std::map<int, std::string> running_;
+};
 } // namespace
 
 int main(int argc, char* argv[])
@@ -275,6 +345,15 @@ void goby::apps::middleware::TestRunTool::run()
     PubSubTestReport report;
     report.set_result(goby::middleware::protobuf::ERROR);
 
+    const bool human_to_stdout =
+        cfg.output_format() == protobuf::TestRunConfig::HUMAN && cfg.output_file().empty();
+    const bool stdout_is_terminal = isatty(STDOUT_FILENO);
+    std::unique_ptr<ProgressPrinter> progress;
+    if (human_to_stdout && cfg.repeat() == 1 &&
+        (cfg.has_progress() ? cfg.progress() : stdout_is_terminal))
+        progress = std::make_unique<ProgressPrinter>(stdout_is_terminal);
+    bool streamed = false;
+
     auto loaded = prepare(cfg.test_file(), cfg.define(), true);
     report.set_name(loaded.file.test().has_name() ? loaded.file.test().name() : cfg.test_file());
 
@@ -300,6 +379,24 @@ void goby::apps::middleware::TestRunTool::run()
             {
                 PubSubTestRunner runner(loaded.file.test(), make_endpoints(loaded.file, cfg));
                 runner.set_cancel_check(cancelled);
+                if (progress)
+                {
+                    google::protobuf::RepeatedPtrField<
+                        goby::middleware::protobuf::PubSubTestFixtureReport>
+                        ready;
+                    fixtures.fill_reports(ready, false);
+                    for (const auto& f : ready)
+                        progress->print(PubSubTestRunner::render_fixture_human(f));
+                    PubSubTestRunner::Progress callbacks;
+                    callbacks.require_app_done = [&](const auto& req)
+                    { progress->print(PubSubTestRunner::render_require_app_human(req)); };
+                    callbacks.run_started = [&](int index, const std::string& name)
+                    { progress->run_started(index, name); };
+                    callbacks.run_done = [&](int index, const auto& run)
+                    { progress->run_done(index, run); };
+                    runner.set_progress(callbacks);
+                    streamed = true;
+                }
                 report = runner.run();
                 if (report.name().empty())
                     report.set_name(cfg.test_file());
@@ -337,10 +434,14 @@ void goby::apps::middleware::TestRunTool::run()
         }
     }
 
-    write_output(cfg.output_format() == protobuf::TestRunConfig::JSON
-                     ? PubSubTestRunner::render_json(report)
-                     : PubSubTestRunner::render_human(report),
-                 cfg.output_file());
+    if (progress)
+        progress->finish();
+    write_output(
+        cfg.output_format() == protobuf::TestRunConfig::JSON
+            ? PubSubTestRunner::render_json(report)
+            : PubSubTestRunner::render_human(report, streamed ? PubSubTestRunner::Render::SUMMARY
+                                                              : PubSubTestRunner::Render::ALL),
+        cfg.output_file());
 
     switch (report.result())
     {

@@ -1,0 +1,18 @@
+syntax = "proto2";
+import "dccl/option_extensions.proto";
+import "goby/protobuf/option_extensions.proto";
+
+package goby.test.middleware.log_cf.protobuf;
+
+message WithUnits
+{
+    option (goby.msg).cf.time_field = "time";
+
+    optional uint64 time = 1 [(dccl.field).udunits = "microsecond"];
+    optional double temperature = 2 [(dccl.field).udunits = "degC"];
+    optional double sample_time = 3
+        [(dccl.field).udunits = "s", (goby.field).cf.standard_name = "time"];
+    optional double elapsed = 4 [(dccl.field).udunits = "s"];
+    optional double not_time = 5
+        [(dccl.field).udunits = "m", (goby.field).cf.standard_name = "time"];
+}

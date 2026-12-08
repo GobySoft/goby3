@@ -77,19 +77,16 @@ message ReceiveStatistics
     }
 
     required CRCState crc = 1;
-    optional float multipath_delay = 2
-        [(dccl.field).units.base_dimensions = "T"];
+    optional float multipath_delay = 2 [(dccl.field).udunits = "s"];
     optional float snr = 3;
-    optional float relative_speed = 4
-        [(dccl.field).units.base_dimensions = "LT^-1"];
+    optional float relative_speed = 4 [(dccl.field).udunits = "m/s"];
     optional float auto_gain_control = 5;
     optional int32 corrected_channel_error = 6;
 }
 
 message RangingReply
 {
-    required double one_way_travel_time = 1
-        [(dccl.field).units.unit = "si::second"];
+    required double one_way_travel_time = 1 [(dccl.field).udunits = "s"];
 }
 
 message Transmission

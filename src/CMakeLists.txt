@@ -30,6 +30,24 @@ if(DCCL_INCLUDE_DIR)
   protobuf_include_dirs("${DCCL_INCLUDE_DIR}")
 endif()
 
+# Goby's messages declare their units with (dccl.field).udunits, and its code expects a field in
+# degrees to keep degrees as its Boost Units type
+set(DCCL_UDUNITS_CHECK_DIR "${CMAKE_BINARY_DIR}/CMakeFiles/dccl_udunits_check")
+file(WRITE "${DCCL_UDUNITS_CHECK_DIR}/udunits_check.proto"
+  "syntax = \"proto2\";\nimport \"dccl/option_extensions.proto\";\nmessage GobyDCCLUdunitsCheck { optional double x = 1 [(dccl.field).udunits = \"degree\"]; }\n")
+execute_process(
+  COMMAND ${PROTOBUF_PROTOC_EXECUTABLE} --cpp_out ${DCCL_UDUNITS_CHECK_DIR} --dccl_out ${DCCL_UDUNITS_CHECK_DIR}
+          -I${DCCL_UDUNITS_CHECK_DIR} -I${DCCL_INCLUDE_DIR} -I${PROTOBUF_INCLUDE_DIR}
+          ${DCCL_UDUNITS_CHECK_DIR}/udunits_check.proto
+  RESULT_VARIABLE DCCL_UDUNITS_CHECK_RESULT OUTPUT_QUIET ERROR_VARIABLE DCCL_UDUNITS_CHECK_ERROR)
+set(DCCL_UDUNITS_CHECK_ACCESSORS "")
+if(DCCL_UDUNITS_CHECK_RESULT EQUAL 0)
+  file(STRINGS "${DCCL_UDUNITS_CHECK_DIR}/udunits_check.pb.h" DCCL_UDUNITS_CHECK_ACCESSORS REGEX "degree::system> x_unit;")
+endif()
+if(NOT DCCL_UDUNITS_CHECK_ACCESSORS)
+  message(FATAL_ERROR "Goby requires DCCL 5.2 or newer, with its protoc-gen-dccl built with both UDUNITS-2 (libudunits2-dev) and Boost Units (libboost-dev): the DCCL found in ${DCCL_DIR} did not generate Boost Units accessors in degrees for a field with (dccl.field).udunits = \"degree\". ${DCCL_UDUNITS_CHECK_ERROR}")
+endif()
+
 #proj
 goby_find_required_package(Proj)
 
@@ -99,6 +117,31 @@ endif()
 if(enable_hdf5)
   goby_find_required_package(HDF5)  
   add_definitions(-DHAS_HDF5)
+endif()
+
+## NetCDF
+# by path rather than netCDF's imported target, which libgoby's exported link interface would then
+# name, failing find_package(goby) in projects that have not found netCDF themselves
+find_path(NETCDF_INCLUDE_DIR netcdf.h)
+find_library(NETCDF_LIBRARY netcdf)
+if(NETCDF_INCLUDE_DIR AND NETCDF_LIBRARY)
+  set(netCDF_FOUND TRUE)
+  set(NETCDF_LIBRARIES ${NETCDF_LIBRARY})
+  include_directories(SYSTEM ${NETCDF_INCLUDE_DIR})
+endif()
+set(NETCDF_DOC_STRING "Enable NetCDF (CF conventions) output for 'goby log convert' (requires libnetcdf-dev: https://www.unidata.ucar.edu/software/netcdf)")
+if(netCDF_FOUND)
+  option(enable_netcdf ${NETCDF_DOC_STRING} ON)
+else()
+  option(enable_netcdf ${NETCDF_DOC_STRING} OFF)
+  message(">> setting enable_netcdf to OFF ... if you need this functionality: 1) install libnetcdf-dev; 2) run cmake -Denable_netcdf=ON")
+endif()
+
+if(enable_netcdf)
+  if(NOT netCDF_FOUND)
+    message(FATAL_ERROR "enable_netcdf is ON but the NetCDF C library was not found")
+  endif()
+  add_definitions(-DHAS_NETCDF)
 endif()
 
 ## yaml-cpp
@@ -319,6 +362,10 @@ endif()
 
 if(enable_hdf5)
   target_link_libraries(goby ${HDF5_CXX_LIBRARIES})
+endif()
+
+if(enable_netcdf)
+  target_link_libraries(goby ${NETCDF_LIBRARIES})
 endif()
 
 set_target_properties(goby PROPERTIES VERSION "${GOBY_VERSION}" SOVERSION "${GOBY_SOVERSION}")

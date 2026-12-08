@@ -29,6 +29,7 @@
 #include <limits>   // for numeric_limits
 #include <list>     // for operator!=
 #include <memory>   // for shared_ptr
+#include <optional> // for optional
 #include <regex>    // for match_result...
 #include <sstream>  // for basic_string...
 #include <utility>  // for pair, make_pair
@@ -114,6 +115,7 @@ using goby::glog;
 
 std::mutex goby::apps::zeromq::LiaisonCommander::dbo_mutex_;
 bool goby::apps::zeromq::LiaisonCommander::sqlite3_initialized_(false);
+std::atomic<std::uint64_t> goby::apps::zeromq::LiaisonCommander::external_data_version_(0);
 std::unique_ptr<Dbo::FixedSqlConnectionPool> goby::apps::zeromq::LiaisonCommander::connection_pool_;
 boost::posix_time::ptime goby::apps::zeromq::LiaisonCommander::last_db_update_time_(
     goby::time::SystemClock::now<boost::posix_time::ptime>());
@@ -330,7 +332,7 @@ void goby::apps::zeromq::LiaisonCommander::loop()
         for (auto it = current_command->time_fields_.begin(),
                   end = current_command->time_fields_.end();
              it != end; ++it)
-            current_command->set_time_field(it->first, it->second);
+            current_command->set_time_field(it->first, it->second.first, it->second.second);
     }
 
     if (current_command && (last_db_update_time_ > current_command->last_reload_time_))
@@ -344,6 +346,165 @@ void goby::apps::zeromq::LiaisonCommander::loop()
         current_command->sent_model_->reload();
         current_command->last_reload_time_ =
             goby::time::SystemClock::now<boost::posix_time::ptime>();
+    }
+
+    if (current_command && external_data_version_ != current_command->external_data_version_)
+    {
+        current_command->external_data_version_ = external_data_version_;
+        std::lock_guard<std::mutex> slock(dbo_mutex_);
+        Dbo::Transaction transaction(controls_div_->session_);
+        current_command->external_data_model_->reload();
+    }
+}
+
+void goby::apps::zeromq::LiaisonCommander::open_database(
+    Dbo::Session& session, const protobuf::ProtobufCommanderConfig& cfg)
+{
+    std::lock_guard<std::mutex> slock(dbo_mutex_);
+    // the first to open it makes the connection
+    if (!sqlite3_initialized_)
+    {
+        auto sqlite3 = std::make_unique<Dbo::backend::Sqlite3>(cfg.sqlite3_database());
+
+        // connection_pool takes ownership of sqlite3 pointer
+        connection_pool_ = std::make_unique<Dbo::FixedSqlConnectionPool>(std::move(sqlite3),
+                                                                         cfg.database_pool_size());
+        sqlite3_initialized_ = true;
+    }
+
+    session.setConnectionPool(*connection_pool_);
+    session.mapClass<CommandEntry>("_liaison_commands");
+    session.mapClass<ExternalData>("_external_data");
+
+    try
+    {
+        session.createTables();
+    }
+    catch (Dbo::Exception& e)
+    {
+        glog.is(VERBOSE) && glog << "Could not create tables: " << e.what() << std::endl;
+    }
+}
+
+void goby::apps::zeromq::LiaisonCommander::record_external_data(
+    Dbo::Session& session, const std::string& affiliated_name, const std::string& type,
+    const std::string& group, const google::protobuf::Message& msg)
+{
+    auto external_data = std::make_unique<ExternalData>();
+    external_data->protobuf_name = type;
+    external_data->affiliated_protobuf_name = affiliated_name;
+    external_data->group = group;
+    boost::posix_time::ptime now = goby::time::SystemClock::now<boost::posix_time::ptime>();
+    external_data->time.setTimePoint(
+        goby::time::convert<std::chrono::system_clock::time_point>(now));
+
+    google::protobuf::TextFormat::Printer printer;
+    printer.SetSingleLineMode(true);
+    printer.SetUseShortRepeatedPrimitives(true);
+    printer.PrintToString(msg, &external_data->value);
+
+    external_data->bytes.resize(msg.ByteSizeLong());
+    msg.SerializeToArray(external_data->bytes.data(), external_data->bytes.size());
+
+    {
+        std::lock_guard<std::mutex> slock(dbo_mutex_);
+        Dbo::Transaction transaction(session);
+        session.add(std::move(external_data));
+        transaction.commit();
+    }
+    ++external_data_version_;
+}
+
+bool goby::apps::zeromq::CommanderExternalData::configured(const protobuf::LiaisonConfig& cfg)
+{
+    for (const auto& load : cfg.pb_commander_config().load_protobuf())
+        if (load.external_data_size() > 0)
+            return true;
+    return false;
+}
+
+goby::apps::zeromq::CommanderExternalData::CommanderExternalData(const protobuf::LiaisonConfig& cfg)
+    : thread_(
+          [this, cfg]()
+          {
+              try
+              {
+                  // the transporters belong to the thread that runs them
+                  Thread thread(cfg);
+                  thread.run(alive_);
+              }
+              catch (...)
+              {
+                  exception_ = std::current_exception();
+              }
+          })
+{
+}
+
+goby::apps::zeromq::CommanderExternalData::~CommanderExternalData()
+{
+    alive_ = false;
+    thread_.join();
+    if (exception_)
+    {
+        try
+        {
+            std::rethrow_exception(exception_);
+        }
+        catch (const std::exception& e)
+        {
+            glog.is_warn() && glog << "Liaison Commander: external data thread failed: " << e.what()
+                                   << std::endl;
+        }
+        catch (...)
+        {
+            glog.is_warn() && glog << "Liaison Commander: external data thread failed" << std::endl;
+        }
+    }
+}
+
+goby::apps::zeromq::CommanderExternalData::Thread::Thread(const protobuf::LiaisonConfig& cfg)
+    // only subscriptions: no loop
+    : goby::zeromq::SimpleThread<protobuf::LiaisonConfig>(cfg, 0.0)
+{
+    LiaisonCommander::open_database(session_, cfg.pb_commander_config());
+
+    // the commands each type and group is external data for
+    std::map<std::pair<std::string, std::string>, std::vector<std::string>> affiliated;
+    for (const auto& load : cfg.pb_commander_config().load_protobuf())
+    {
+        for (const auto& external_data : load.external_data())
+        {
+            if (!dccl::DynamicProtobufManager::find_descriptor(external_data.name()))
+            {
+                glog.is(WARN) && glog << "Could not find protobuf name " << external_data.name()
+                                      << " to load for external_data in Protobuf Commander "
+                                         "(configuration line `load_protobuf { external_data { "
+                                         "name: } }`). Skipping..."
+                                      << std::endl;
+                continue;
+            }
+            auto& commands = affiliated[{external_data.name(), external_data.group()}];
+            if (std::find(commands.begin(), commands.end(), load.name()) == commands.end())
+                commands.push_back(load.name());
+        }
+    }
+
+    const std::regex special_chars{R"([-[\]{}()*+?.,\^$|#\s])"};
+    for (const auto& [type_group, commands] : affiliated)
+    {
+        const auto& [type, group] = type_group;
+        interprocess().subscribe_type_regex<google::protobuf::Message>(
+            [this, group = group,
+             commands = commands](const std::shared_ptr<const google::protobuf::Message>& msg,
+                                  const std::string& received_type)
+            {
+                for (const auto& command : commands)
+                    LiaisonCommander::record_external_data(session_, command, received_type, group,
+                                                           *msg);
+            },
+            goby::middleware::DynamicGroup(group),
+            "^" + std::regex_replace(type, special_chars, R"(\$&)") + "$");
     }
 }
 
@@ -367,34 +528,7 @@ goby::apps::zeromq::LiaisonCommander::ControlsContainer::ControlsContainer(
       //      master_field_info_stack_(this->addNew<Wt::WStackedWidget>()),
       commander_(parent)
 {
-    // if we're the first thread, make the database connection
-    if (!sqlite3_initialized_)
-    {
-        std::lock_guard<std::mutex> slock(dbo_mutex_);
-        auto sqlite3 =
-            std::make_unique<Dbo::backend::Sqlite3>(pb_commander_config_.sqlite3_database());
-
-        // connection_pool takes ownership of sqlite3 pointer
-        connection_pool_ = std::make_unique<Dbo::FixedSqlConnectionPool>(
-            std::move(sqlite3), pb_commander_config_.database_pool_size());
-        sqlite3_initialized_ = true;
-    }
-
-    {
-        std::lock_guard<std::mutex> slock(dbo_mutex_);
-        session_.setConnectionPool(*connection_pool_);
-        session_.mapClass<CommandEntry>("_liaison_commands");
-        session_.mapClass<ExternalData>("_external_data");
-
-        try
-        {
-            session_.createTables();
-        }
-        catch (Dbo::Exception& e)
-        {
-            glog.is(VERBOSE) && glog << "Could not create tables: " << e.what() << std::endl;
-        }
-    }
+    open_database(session_, pb_commander_config_);
 
     //    incoming_message_panel_->setPositionScheme(Wt::Fixed);
     //    incoming_message_panel_->setOffsets(20, Wt::Left | Wt::Bottom);
@@ -546,41 +680,6 @@ void goby::apps::zeromq::LiaisonCommander::ControlsContainer::CommandContainer::
             continue;
         }
 
-        // Clang analyzer (scan-build) gives potential memory leak here on the construction of std::function. Even if this is a leak, it's an insignificant one, thus we will ignore it
-#ifndef __clang_analyzer__
-        // avoid multiple subscribe
-        if (!external_types_.count(external_desc))
-        {
-            const std::string external_type_name = external_data.name();
-            const std::string external_group = external_data.group();
-            commander_->post_to_comms(
-                [this, external_type_name, external_group]()
-                {
-                    std::regex special_chars{R"([-[\]{}()*+?.,\^$|#\s])"};
-                    std::string sanitized_type = std::regex_replace(
-                        external_type_name, special_chars, R"(\$&)");
-
-                    auto external_data_callback =
-                        [this, external_group](const std::shared_ptr<const google::protobuf::Message>&
-                                                   msg,
-                                               const std::string& type)
-                    {
-                        commander_->post_to_wt(
-                            [this, external_group, msg, type]()
-                            { handle_external_data(type, external_group, msg); });
-                    };
-
-                    commander_->goby_thread()
-                        ->interprocess()
-                        .subscribe_type_regex<google::protobuf::Message>(
-                            external_data_callback,
-                            goby::middleware::DynamicGroup(external_group),
-                            "^" + sanitized_type + "$");
-                });
-            external_types_.insert(external_desc);
-        }
-#endif
-        
         for (const auto& translate : external_data.translate())
         {
             CommandContainer::ExternalDataMeta& meta =
@@ -1243,36 +1342,6 @@ void goby::apps::zeromq::LiaisonCommander::ControlsContainer::CommandContainer::
     }
 }
 
-void goby::apps::zeromq::LiaisonCommander::ControlsContainer::CommandContainer::
-    handle_external_data(std::string type, std::string group,
-                         const std::shared_ptr<const google::protobuf::Message>& msg)
-{
-    auto external_data = std::make_unique<ExternalData>();
-    external_data->protobuf_name = std::move(type);
-    external_data->affiliated_protobuf_name = message_->GetDescriptor()->full_name();
-    external_data->group = std::move(group);
-    boost::posix_time::ptime now = goby::time::SystemClock::now<boost::posix_time::ptime>();
-    external_data->time.setTimePoint(
-        goby::time::convert<std::chrono::system_clock::time_point>(now));
-
-    google::protobuf::TextFormat::Printer printer;
-    printer.SetSingleLineMode(true);
-    printer.SetUseShortRepeatedPrimitives(true);
-    printer.PrintToString(*msg, &external_data->value);
-
-    external_data->bytes.resize(msg->ByteSizeLong());
-    msg->SerializeToArray(&external_data->bytes[0], external_data->bytes.size());
-
-    session_->add(std::move(external_data));
-    {
-        std::lock_guard<std::mutex> slock(dbo_mutex_);
-        Dbo::Transaction transaction(*session_);
-        transaction.commit();
-    }
-
-    external_data_model_->reload();
-}
-
 void goby::apps::zeromq::LiaisonCommander::ControlsContainer::CommandContainer::generate_root()
 {
     glog.is_debug1() && glog << "Generating new root with: " << message_->ShortDebugString()
@@ -1791,7 +1860,7 @@ void goby::apps::zeromq::LiaisonCommander::ControlsContainer::CommandContainer::
         break;
     }
 
-    dccl_default_value_field(value_field, field_desc);
+    dccl_default_value_field(value_field, message, field_desc);
     //    queue_default_value_field(value_field, field_desc);
 
     generate_field_info_box(value_field, field_desc);
@@ -2003,9 +2072,24 @@ std::unique_ptr<WLineEdit> goby::apps::zeromq::LiaisonCommander::ControlsContain
     }
 
     auto line_edit_raw = line_edit.get();
+    auto changed_text = std::make_shared<std::optional<Wt::WString>>();
     line_edit->changed().connect(
-        [this, message, field_desc, line_edit_raw, index]()
-        { handle_line_field_changed(message, field_desc, line_edit_raw, index); });
+        [this, message, field_desc, line_edit_raw, index, changed_text]()
+        {
+            *changed_text = line_edit_raw->text();
+            handle_line_field_changed(message, field_desc, line_edit_raw, index);
+        });
+
+    // Wt handles a request's change events before its other events, so an edit sent with an
+    // earlier event can reach the widget after its change handler has run
+    line_edit->blurred().connect(
+        [this, message, field_desc, line_edit_raw, index, changed_text]()
+        {
+            auto text = std::move(*changed_text);
+            changed_text->reset();
+            if (text && *text != line_edit_raw->text())
+                handle_line_field_changed(message, field_desc, line_edit_raw, index);
+        });
 
     line_edit->focussed().connect([this, line_edit_raw]() { handle_focus_changed(line_edit_raw); });
 
@@ -2074,7 +2158,8 @@ goby::apps::zeromq::LiaisonCommander::ControlsContainer::CommandContainer::gener
 //}
 
 void goby::apps::zeromq::LiaisonCommander::ControlsContainer::CommandContainer::set_time_field(
-    WFormWidget* value_field, const google::protobuf::FieldDescriptor* field_desc)
+    WFormWidget* value_field, google::protobuf::Message* message,
+    const google::protobuf::FieldDescriptor* field_desc)
 {
     if (auto line_edit = dynamic_cast<WLineEdit*>(value_field))
     {
@@ -2117,7 +2202,9 @@ void goby::apps::zeromq::LiaisonCommander::ControlsContainer::CommandContainer::
         // don't update the dynamic fields after each automatic time update
         bool skip = skip_dynamic_conditions_update_;
         skip_dynamic_conditions_update_ = true;
-        line_edit->changed().emit();
+        // not changed().emit(): emitting a browser event signal here can drop another field's
+        // edit that arrives in the same request
+        handle_line_field_changed(message, field_desc, line_edit, -1);
         skip_dynamic_conditions_update_ = skip;
     }
 }
@@ -2163,6 +2250,7 @@ void goby::apps::zeromq::LiaisonCommander::ControlsContainer::CommandContainer::
 
 void goby::apps::zeromq::LiaisonCommander::ControlsContainer::CommandContainer::
     dccl_default_value_field(std::unique_ptr<Wt::WFormWidget>& value_field,
+                             google::protobuf::Message* message,
                              const google::protobuf::FieldDescriptor* field_desc)
 {
     const dccl::DCCLFieldOptions& options = field_desc->options().GetExtension(dccl::field);
@@ -2231,8 +2319,8 @@ void goby::apps::zeromq::LiaisonCommander::ControlsContainer::CommandContainer::
         options.codec() == "dccl.time")
     {
         value_field->setDisabled(true);
-        set_time_field(value_field.get(), field_desc);
-        time_fields_.insert(std::make_pair(value_field.get(), field_desc));
+        set_time_field(value_field.get(), message, field_desc);
+        time_fields_.insert(std::make_pair(value_field.get(), std::make_pair(message, field_desc)));
     }
 }
 

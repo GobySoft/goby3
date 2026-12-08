@@ -40,5 +40,5 @@ message GEOVInterfaceConfig
     ];
 
     optional double position_report_interval = 12
-        [default = 1, (dccl.field) = {units {base_dimensions: "T"}}];
+        [default = 1, (dccl.field).udunits = "s"];
 }

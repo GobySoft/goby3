@@ -450,8 +450,7 @@ struct Command : boost::statechart::simple_state<Command, Active::orthogonal<0>,
         TRIPLE_PLUS_TIMEOUT_SECONDS = 6,
         HANGUP_TIMEOUT_SECONDS = 10,
         ANSWER_TIMEOUT_SECONDS = 30,
-        // +CSQ and +SBDLOE may each take up to 10 seconds to respond
-        CSQ_TIMEOUT_SECONDS = 15,
+        // +SBDLOE may take up to 10 seconds to respond
         SBDLOE_TIMEOUT_SECONDS = 15
     };
 

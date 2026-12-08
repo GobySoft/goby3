@@ -14,4 +14,6 @@ function(create_middleware_interprocess_forwarder_test interprocess_impl link_li
   
   target_link_libraries(${TEST} ${PROTO_LIB} goby ${link_libraries})
   add_test(${TEST} ${goby_BIN_DIR}/${TEST})
+  # every variant writes /tmp/goby_test_middleware3_publisher and _subscriber
+  set_property(TEST ${TEST} APPEND PROPERTY RESOURCE_LOCK goby_test_middleware3_files)
 endfunction()

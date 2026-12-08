@@ -32,7 +32,7 @@ message OpenCPNInterfaceConfig
     optional int32 filter_length = 11 [default = 2];
 
     optional double position_report_interval = 12
-        [default = 1, (dccl.field) = {units {base_dimensions: "T"}}];
+        [default = 1, (dccl.field).udunits = "s"];
     optional double voyage_report_interval = 13
-        [default = 30, (dccl.field) = {units {base_dimensions: "T"}}];
+        [default = 30, (dccl.field).udunits = "s"];
 }

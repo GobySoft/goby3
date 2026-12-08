@@ -1,4 +1,4 @@
-// Copyright 2016-2023:
+// Copyright 2016-2026:
 //   GobySoft, LLC (2013-)
 //   Community contributors (see AUTHORS file)
 // File authors:
@@ -27,52 +27,32 @@
 #include <algorithm> // for max
 #include <cstdint>   // for uint64_t
 #include <deque>     // for deque
-#include <map>       // for map, multimap
-#include <memory>    // for shared_ptr
+#include <map>       // for map
+#include <memory>    // for unique_ptr
 #include <string>    // for string
-#include <utility>   // for move
 #include <vector>    // for vector
 
 #include <H5Cpp.h>
 #include <google/protobuf/descriptor.h> // for FieldDescriptor
-#include <google/protobuf/message.h>    // for Message, Reflection
 
-#include "hdf5_predicate.h"       // for predicate
-#include "hdf5_protobuf_values.h" // for PBMeta, retrieve_default_value
+#include "goby/middleware/log/cf_metadata.h"                  // for Resolver
+#include "goby/middleware/log/hierarchical/protobuf_values.h" // for retrieve_empty_value
+#include "goby/middleware/log/hierarchical/writer.h"          // for Writer, Backend
+#include "goby/util/debug_logger.h"                           // for glog
+
+#include "hdf5_predicate.h" // for predicate
 
 namespace goby
 {
 namespace middleware
 {
-struct HDF5ProtobufEntry;
-
 namespace hdf5
 {
-struct MessageCollection
-{
-    MessageCollection(std::string n, std::string parent_group)
-        : name(std::move(n)), group(parent_group + "/" + name)
-    {
-    }
-    std::string name;
-    std::string group;
-
-    // time -> ProtobufEntry
-    std::multimap<std::uint64_t, HDF5ProtobufEntry> entries;
-};
-
-struct Channel
-{
-    Channel(std::string n) : name(std::move(n)), group("/" + name) {}
-    std::string name;
-    std::string group;
-
-    // returns number of messages in the collection
-    size_t add_message(const goby::middleware::HDF5ProtobufEntry& entry);
-
-    // message name -> hdf5::Message
-    std::map<std::string, MessageCollection> entries;
-};
+using log::hierarchical::Channel;
+using log::hierarchical::FieldShape;
+using log::hierarchical::is_descriptor_type;
+using log::hierarchical::MessageCollection;
+using log::hierarchical::MessageShape;
 
 // keeps track of HDF5 groups for us, and creates them as needed
 class GroupFactory
@@ -104,53 +84,83 @@ class GroupFactory
     GroupWrapper root_group_;
 };
 
-class Writer
+/// \brief Writes Protobuf messages to an HDF5 file: a group for each channel and message type, holding a dataset for each field
+class Writer : private log::hierarchical::Backend
 {
   public:
+    static constexpr std::size_t default_max_buffer_bytes{
+        log::hierarchical::Writer::default_max_buffer_bytes};
+
+    /// \param include_descriptors Write fields whose type is from google/protobuf/descriptor.proto (and entries of these types), which are otherwise left out
+    /// \param max_buffer_bytes Write out the largest buffered message type when the estimated memory of all buffered messages exceeds this (0: no limit)
+    /// \param cf Source of the "units" and "standard_name" attributes of each dataset
     Writer(const std::string& output_file, bool write_zero_length_dim = true,
            bool use_chunks = false, hsize_t chunk_length = 0, bool use_compression = false,
-           int compression_level = 0);
+           int compression_level = 0, bool include_descriptors = false,
+           std::size_t max_buffer_bytes = default_max_buffer_bytes, log::cf::Resolver cf = {});
 
-    void add_entry(goby::middleware::HDF5ProtobufEntry entry);
+    const log::cf::Resolver& cf() const { return cf_; }
 
-    void write(bool final_write = true);
+    void add_entry(goby::middleware::HDF5ProtobufEntry entry)
+    {
+        columns_.add_entry(std::move(entry));
+    }
+
+    void write(bool final_write = true) { columns_.write(final_write); }
 
   private:
-    void write_channel(const goby::middleware::hdf5::Channel& channel);
-    void write_channel_chunk_and_clear(goby::middleware::hdf5::Channel& channel);
-    void
-    write_message_collection(const goby::middleware::hdf5::MessageCollection& message_collection);
-    void write_time(const std::string& group,
-                    const goby::middleware::hdf5::MessageCollection& message_collection);
-    void write_scheme(const std::string& group,
-                      const goby::middleware::hdf5::MessageCollection& message_collection);
+    void write_rows(const MessageCollection& collection, const std::vector<std::uint64_t>& utime,
+                    const std::vector<int>& scheme) override;
 
-    void write_field_selector(const std::string& group,
-                              const google::protobuf::FieldDescriptor* field_desc,
-                              const std::vector<const google::protobuf::Message*>& messages,
-                              std::vector<hsize_t>& hs);
+    void write_column(const log::hierarchical::Column& column,
+                      const std::vector<std::int32_t>& values,
+                      const std::int32_t& default_value) override;
+    void write_column(const log::hierarchical::Column& column,
+                      const std::vector<std::int64_t>& values,
+                      const std::int64_t& default_value) override;
+    void write_column(const log::hierarchical::Column& column,
+                      const std::vector<std::uint32_t>& values,
+                      const std::uint32_t& default_value) override;
+    void write_column(const log::hierarchical::Column& column,
+                      const std::vector<std::uint64_t>& values,
+                      const std::uint64_t& default_value) override;
+    void write_column(const log::hierarchical::Column& column, const std::vector<float>& values,
+                      const float& default_value) override;
+    void write_column(const log::hierarchical::Column& column, const std::vector<double>& values,
+                      const double& default_value) override;
+    void write_column(const log::hierarchical::Column& column,
+                      const std::vector<unsigned char>& values,
+                      const unsigned char& default_value) override;
+    void write_column(const log::hierarchical::Column& column,
+                      const std::vector<std::string>& values,
+                      const std::string& default_value) override;
+
+    template <typename T>
+    void write_field(const log::hierarchical::Column& column, const std::vector<T>& values,
+                     const T& default_value);
 
     void write_enum_attributes(const std::string& group,
                                const google::protobuf::FieldDescriptor* field_desc);
 
-    template <typename T>
-    void write_field(const std::string& group, const google::protobuf::FieldDescriptor* field_desc,
-                     const std::vector<const google::protobuf::Message*>& messages,
-                     std::vector<hsize_t>& hs);
+    void write_string_attribute(H5::DataSet& dataset, const std::string& name,
+                                const std::string& value);
 
-    void write_embedded_message(const std::string& group,
-                                const google::protobuf::FieldDescriptor* field_desc,
-                                const std::vector<const google::protobuf::Message*> messages,
-                                std::vector<hsize_t>& hs);
-
+    // each returns true if it created the dataset (rather than adding to it)
     template <typename T>
-    void write_vector(const std::string& group, const std::string dataset_name,
+    bool write_vector(const std::string& group, const std::string dataset_name,
                       const std::vector<T>& data, const std::vector<hsize_t>& hs,
-                      const T& default_value, T empty_value = retrieve_empty_value<T>());
+                      const T& default_value,
+                      T empty_value = log::hierarchical::retrieve_empty_value<T>());
 
-    void write_vector(const std::string& group, const std::string& dataset_name,
+    bool write_vector(const std::string& group, const std::string& dataset_name,
                       const std::vector<std::string>& data, const std::vector<hsize_t>& hs,
                       const std::string& default_value);
+
+    void set_chunk_dimensions(std::vector<hsize_t>& chunkhs, std::size_t element_bytes) const
+    {
+        log::hierarchical::set_chunk_dimensions<hsize_t>(
+            chunkhs, element_bytes, use_chunks_ ? std::max<hsize_t>(1, chunk_length_) : 0);
+    }
 
     std::string dim_str(const std::vector<hsize_t>& hs)
     {
@@ -161,8 +171,6 @@ class Writer
     }
 
   private:
-    // channel name -> hdf5::Channel
-    std::map<std::string, goby::middleware::hdf5::Channel> channels_;
     H5::H5File h5file_;
     goby::middleware::hdf5::GroupFactory group_factory_;
     bool write_zero_length_dim_;
@@ -170,74 +178,12 @@ class Writer
     hsize_t chunk_length_;
     bool use_compression_;
     int compression_level_;
-    bool final_write_;
+    log::cf::Resolver cf_;
+    log::hierarchical::Writer columns_;
 };
 
 template <typename T>
-void Writer::write_field(const std::string& group,
-                         const google::protobuf::FieldDescriptor* field_desc,
-                         const std::vector<const google::protobuf::Message*>& messages,
-                         std::vector<hsize_t>& hs)
-{
-    if (field_desc->is_repeated())
-    {
-        // pass one to figure out field size
-        int max_field_size = 0;
-        for (auto message : messages)
-        {
-            if (message)
-            {
-                const google::protobuf::Reflection* refl = message->GetReflection();
-                int field_size = refl->FieldSize(*message, field_desc);
-                if (field_size > max_field_size)
-                    max_field_size = field_size;
-            }
-        }
-
-        hs.push_back(max_field_size);
-
-        std::vector<T> values(messages.size() * max_field_size, retrieve_empty_value<T>());
-
-        for (unsigned i = 0, n = messages.size(); i < n; ++i)
-        {
-            if (messages[i])
-            {
-                const google::protobuf::Reflection* refl = messages[i]->GetReflection();
-                int field_size = refl->FieldSize(*messages[i], field_desc);
-                for (int j = 0; j < field_size; ++j)
-                    retrieve_repeated_value<T>(&values[i * max_field_size + j], j,
-                                               PBMeta(refl, field_desc, (*messages[i])));
-            }
-        }
-
-        T default_value;
-        retrieve_default_value(&default_value, field_desc);
-
-        write_vector(group, field_desc->name(), values, hs, default_value);
-
-        hs.pop_back();
-    }
-    else
-    {
-        std::vector<T> values(messages.size(), retrieve_empty_value<T>());
-        for (unsigned i = 0, n = messages.size(); i < n; ++i)
-        {
-            if (messages[i])
-            {
-                const google::protobuf::Reflection* refl = messages[i]->GetReflection();
-                retrieve_single_value<T>(&values[i], PBMeta(refl, field_desc, (*messages[i])));
-            }
-        }
-
-        T default_value;
-        retrieve_default_value(&default_value, field_desc);
-
-        write_vector(group, field_desc->name(), values, hs, default_value);
-    }
-}
-
-template <typename T>
-void Writer::write_vector(const std::string& group, const std::string dataset_name,
+bool Writer::write_vector(const std::string& group, const std::string dataset_name,
                           const std::vector<T>& data, const std::vector<hsize_t>& hs,
                           const T& default_value, T empty_value)
 {
@@ -249,27 +195,19 @@ void Writer::write_vector(const std::string& group, const std::string dataset_na
     bool ds_exists = grp.exists(dataset_name);
     if (!ds_exists)
     {
-        if (use_chunks_ && !final_write_)
+        if (!columns_.final_write())
         {
             // all dimensions may change
             for (auto& m : maxhs) m = H5S_UNLIMITED;
             auto chunkhs = hs;
-            chunkhs.front() = chunk_length_;
-
-            // set all chunk dimensions to at least 1
-            for (auto& s : chunkhs)
-            {
-                if (s == 0)
-                    s = 1;
-            }
+            set_chunk_dimensions(chunkhs, sizeof(T));
 
             glog.is_debug2() && glog << "Setting chunks to " << dim_str(chunkhs) << std::endl;
             prop.setChunk(chunkhs.size(), chunkhs.data());
             prop.setFillValue(predicate<T>(), &empty_value);
-            if (use_compression_)
+            if (use_compression_ && use_chunks_)
                 prop.setDeflate(compression_level_);
         }
-        
     }
 
     if (data.size() || write_zero_length_dim_)
@@ -325,6 +263,7 @@ void Writer::write_vector(const std::string& group, const std::string dataset_na
             dataset.createAttribute(default_value_attr_name, predicate<T>(), att_space);
         att.write(predicate<T>(), &default_value);
     }
+    return !ds_exists;
 }
 } // namespace hdf5
 } // namespace middleware

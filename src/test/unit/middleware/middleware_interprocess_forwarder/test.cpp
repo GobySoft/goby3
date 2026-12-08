@@ -374,6 +374,8 @@ int main(int /*argc*/, char* argv[])
     cfg.set_manager_timeout_seconds(5);
 #elif defined(test_for_udpm)
     goby::udpm::protobuf::InterProcessPortalConfig cfg;
+    // off the default port, so other udpm tests run in parallel don't fill this test's socket buffers
+    cfg.set_multicast_port(11150);
 #elif defined(test_for_zenoh)
     goby::zenoh::protobuf::InterProcessPortalConfig cfg;
     cfg.set_platform("test3");
@@ -467,7 +469,15 @@ int main(int /*argc*/, char* argv[])
         t5->join();
 #endif
         if (wstatus != 0)
+        {
+            if (WIFSIGNALED(wstatus))
+                std::cerr << "subscriber process killed by signal " << WTERMSIG(wstatus)
+                          << std::endl;
+            else
+                std::cerr << "subscriber process exited with status " << WEXITSTATUS(wstatus)
+                          << " (see /tmp/goby_test_middleware3_subscriber)" << std::endl;
             exit(EXIT_FAILURE);
+        }
     }
 
     glog.is(VERBOSE) && glog << (is_subscriber ? "subscriber" : "publisher") << ": all tests passed"

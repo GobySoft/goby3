@@ -3,6 +3,8 @@ syntax = "proto2";
 import "goby/protobuf/option_extensions.proto";
 import "goby/middleware/protobuf/app_config.proto";
 import "goby/middleware/protobuf/layer.proto";
+import "goby/middleware/protobuf/frontseat_data.proto";
+import "goby/middleware/protobuf/map.proto";
 import "goby/zeromq/protobuf/interprocess_config.proto";
 import "goby/acomms/protobuf/network_ack.proto";
 
@@ -263,6 +265,16 @@ message ProtobufMapConfig
             optional string format = 2 [default = "image/png"];
             optional string version = 3 [default = "1.3.0"];
             optional string styles = 4 [default = ""];
+            message Param
+            {
+                required string name = 1;
+                required string value = 2;
+            }
+            repeated Param param = 5 [
+                (goby.field).description =
+                    "Further GetMap parameters, such as an Esri Maritime Chart "
+                    "Service's display_params"
+            ];
         }
         optional WMS wms = 8 [
             (goby.field).description =
@@ -299,6 +311,17 @@ message ProtobufMapConfig
             "GEBCO bathymetry, OpenStreetMap and Esri Ocean bases, with NOAA "
             "depths, the NOAA chart and OpenSeaMap seamark overlays"
     ];
+    enum DepthUnits
+    {
+        METERS = 1;
+        FEET = 2;
+    }
+    optional DepthUnits noaa_depth_units = 32 [
+        default = METERS,
+        (goby.field).description =
+            "Units of the depths drawn on the default NOAA depths and chart "
+            "overlays (when tile_layer is empty)"
+    ];
     optional bool blank_background = 6 [
         default = false,
         (goby.field).description =
@@ -320,26 +343,206 @@ message ProtobufMapConfig
         {
             NODE_STATUS = 1;  // goby.middleware.frontseat.protobuf.NodeStatus
             GPSD_TPV = 2;     // goby.middleware.protobuf.gpsd.TimePositionVelocity
+            MAPPED = 3;       // any type, through field
         }
         required Kind kind = 1;
         optional string group_regex = 2
             [(goby.field).description =
-                 "Defaults to the standard group for this kind"];
+                 "Defaults to the standard group for NODE_STATUS and GPSD_TPV; "
+                 "required for MAPPED"];
         optional string name_override = 3
             [(goby.field).description =
                  "Vehicle name when the message has none. Defaults to this "
                  "platform's name"];
+
+        optional string type = 4
+            [(goby.field).description =
+                 "MAPPED: protobuf type, e.g. goby.middleware.protobuf.gpsd.TimePositionVelocity. "
+                 "Load it with load_shared_library or load_proto_file"];
+
+        message Field
+        {
+            required string attribute = 1 [
+                (goby.field).description =
+                    "name, lat, lon (degrees), x, y (metres on app.geodesy), heading "
+                    "(degrees), speed (m/s), depth, altitude (m), pitch, roll (degrees), "
+                    "type (a VehicleType name or number), ellipse_major, ellipse_minor "
+                    "(semi-axes, m), ellipse_orientation (major axis bearing, degrees), "
+                    "time (seconds since 1970: a message older than the vehicle's newest "
+                    "position only adds to its track, in time order), "
+                    "or any other name, which is shown as a column in the vehicle list"
+            ];
+            required string path = 2
+                [(goby.field).description =
+                     "Field in the message, through embedded messages with '.', "
+                     "e.g. global_fix.lat. A field the message does not set leaves "
+                     "the attribute unknown"];
+            optional double scale = 3 [
+                default = 1,
+                (goby.field).description =
+                    "Multiplies a number, e.g. -1 to make a z (up) a depth"
+            ];
+            optional string header = 4
+                [(goby.field).description =
+                     "Column heading, for an attribute shown as a column. Defaults "
+                     "to the attribute"];
+        }
+        repeated Field field = 5 [
+            (goby.field).description =
+                "MAPPED: what the message says about a vehicle. Without a position "
+                "(lat and lon, or x and y) the source only adds attributes to vehicles "
+                "other sources place. NODE_STATUS and GPSD_TPV: added to their own "
+                "fields, replacing one for the same attribute"
+        ];
+
+        message Condition
+        {
+            required string path = 1;
+            required string regex = 2
+                [(goby.field).description =
+                     "Matched against the field's text: a number, an enum's name, "
+                     "true or false, or the string"];
+            optional bool pass_if_absent = 3 [default = false];
+        }
+        repeated Condition only_if = 6
+            [(goby.field).description =
+                 "Messages failing any condition are ignored"];
+
+        optional string layer = 7 [
+            default = "Vehicles",
+            (goby.field).description =
+                "Layer control entry that shows and hides this source's vehicles, "
+                "e.g. Contacts"
+        ];
+        optional goby.middleware.frontseat.protobuf.VehicleType default_type = 8
+            [(goby.field).description =
+                 "Type when the source maps none or the message does not set it"];
     }
     repeated Source source = 10
         [(goby.field).description =
-             "Vehicle position sources. If empty, NodeStatus on "
+             "Vehicle position and status sources. If empty, NodeStatus on "
              "goby::middleware::frontseat::node_status"];
+
+    message Style
+    {
+        optional string name_regex = 1;
+        repeated goby.middleware.frontseat.protobuf.VehicleType type = 2;
+        optional string layer = 3;
+
+        optional string colour = 10
+            [(goby.field).description = "CSS colour of the symbol and track"];
+        enum Symbol
+        {
+            ARROW = 1;
+            SHIP = 2;
+            RING = 3;
+            DIAMOND = 4;
+            DOT = 5;
+        }
+        optional Symbol symbol = 11
+            [(goby.field).description =
+                 "Defaults by type: SHIP for ships, RING for buoys and moorings, "
+                 "DIAMOND for targets, ARROW otherwise (a dot without a heading)"];
+        optional bool hidden = 12
+            [(goby.field).description = "Leave matching vehicles off the map and list"];
+    }
+    repeated goby.middleware.protobuf.map.Feature feature = 12 [
+        (goby.field).description =
+            "Features to draw from the start, e.g. an op box or waypoints, as if "
+            "published (see goby/middleware/protobuf/map.proto). Points in x and y "
+            "need app.geodesy"
+    ];
+    optional string feature_group_regex = 13 [
+        default = "^goby::middleware::map::feature$",
+        (goby.field).description =
+            "Groups carrying goby.middleware.protobuf.map.Feature to draw"
+    ];
+    message Grid
+    {
+        optional double spacing = 1
+            [default = 100, (goby.field).description = "metres between lines"];
+        optional double extent = 2 [
+            default = 1000,
+            (goby.field).description = "metres from the datum to the grid's edges"
+        ];
+        optional string layer = 3 [default = "Grid"];
+        optional goby.middleware.protobuf.map.Style style = 4;
+    }
+    optional Grid grid = 14
+        [(goby.field).description =
+             "A local x/y grid on app.geodesy's datum, labelled along its south and west edges"];
+
+    message Action
+    {
+        required string label = 1;
+        enum Where
+        {
+            BUTTON = 1;       // a button above the map
+            MAP_MENU = 2;     // the menu from right-clicking the map
+            ENTITY_MENU = 3;  // the menu from right-clicking a vehicle
+        }
+        optional Where where = 2 [default = BUTTON];
+        message Publish
+        {
+            required string group = 1;
+            required string type = 2
+                [(goby.field).description =
+                     "Protobuf type, loaded with load_shared_library or load_proto_file"];
+            required string value = 3 [
+                (goby.field).description =
+                    "The message in TextFormat. $(TIME) (seconds) and $(PLATFORM) are "
+                    "replaced; in a MAP_MENU action also $(LAT), $(LON) (degrees) and "
+                    "$(XPOS), $(YPOS) (metres on app.geodesy) of the point clicked; in an "
+                    "ENTITY_MENU action $(NAME) and the position of the vehicle clicked. "
+                    "$(POINTS) is the route built on the map, each point written with point"
+            ];
+            optional string point = 4 [
+                (goby.field).description =
+                    "With $(POINTS) in value: each route point, using $(LAT), $(LON), "
+                    "$(XPOS), $(YPOS) and $(INDEX) (from 1), e.g. "
+                    "point { location { lat: $(LAT) lon: $(LON) } } for a "
+                    "goby.middleware.protobuf.Route"
+            ];
+            optional string point_separator = 5 [
+                default = " ",
+                (goby.field).description =
+                    "Between points, e.g. : for x1,y1:x2,y2"
+            ];
+        }
+        repeated Publish publish = 3
+            [(goby.field).description = "Published in order, on the interprocess layer"];
+        optional bool confirm = 4 [
+            default = false,
+            (goby.field).description = "Ask before publishing"
+        ];
+    }
+    repeated Action action = 15 [
+        (goby.field).description =
+            "Buttons and right-click menu entries that publish messages. Each is "
+            "checked when goby_liaison starts; one that cannot make its messages is "
+            "reported and left out. When any uses $(POINTS), the map's menu adds Add to "
+            "route, and Undo point and Clear route buttons edit the route, which each "
+            "browser keeps for itself"
+    ];
+
+    repeated Style style = 11 [
+        (goby.field).description =
+            "Display rules for the vehicles they match (every given name_regex, type "
+            "and layer). Each matching rule applies in order, so later ones win"
+    ];
 
     optional int32 track_length = 20 [
         default = 5000,
         (goby.field).description =
             "Most track points kept per vehicle; older points are dropped even when "
-            "they are inside the Trail time"
+            "they are inside the Trail time or history_seconds"
+    ];
+    optional double history_seconds = 28 [
+        default = 7200,
+        (goby.field).description =
+            "How long goby_liaison keeps each track point, from when it starts, so "
+            "a page opened later shows earlier tracks. 0 or negative keeps up to "
+            "track_length points however old"
     ];
     optional double track_min_move_meters = 21 [
         default = 1.0,
@@ -354,8 +557,8 @@ message ProtobufMapConfig
     optional bool show_age = 23 [
         default = false,
         (goby.field).description =
-            "Show the time since each vehicle's last position beside its name "
-            "on the map, not only once it is stale. The Show age box toggles it"
+            "Start every vehicle's Age at On in the Vehicles dialog, so its label "
+            "shows the time since its last position, not only once it is stale"
     ];
     optional int32 trail_seconds = 24 [
         default = 600,
@@ -367,8 +570,9 @@ message ProtobufMapConfig
     optional bool show_depth = 25 [
         default = false,
         (goby.field).description =
-            "Show a depth gauge beside each vehicle with a depth: surface at the top, "
-            "5000 m at the bottom on a log scale. The Show depth box toggles it"
+            "Start the Depth of every vehicle except surface vessels at On in the "
+            "Vehicles dialog, so it has a depth gauge: surface at the top, 5000 m "
+            "at the bottom on a log scale"
     ];
     optional string enc_dir = 26
         [(goby.field).description =
@@ -381,7 +585,18 @@ message ProtobufMapConfig
             "overlays. Converting needs GDAL's ogr2ogr on the PATH"
     ];
 
-    optional int32 map_height = 30 [default = 600];
+    optional int32 map_height = 30 [
+        default = 600,
+        (goby.field).description =
+            "Height of the map in pixels until the viewer drags it to another, which "
+            "the browser remembers"
+    ];
+    optional bool map_fill_window = 31 [
+        default = false,
+        (goby.field).description =
+            "Start with the map fitted to the window (as Expand does), until the "
+            "viewer changes it"
+    ];
 }
 
 message NetworkAckSet

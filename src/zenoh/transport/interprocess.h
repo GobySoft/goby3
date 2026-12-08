@@ -26,7 +26,9 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -35,6 +37,18 @@
 #include <unordered_map>
 
 #include <zenoh.hxx>
+
+#if defined(__SANITIZE_THREAD__)
+#define GOBY_ZENOH_TSAN
+#elif defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+#define GOBY_ZENOH_TSAN
+#endif
+#endif
+
+#ifdef GOBY_ZENOH_TSAN
+#include <sanitizer/tsan_interface.h>
+#endif
 
 #include "goby/middleware/transport/detail/implementation_traits.h"
 #include "goby/middleware/transport/detail/poller_notify.h"
@@ -96,12 +110,16 @@ class InterProcessPortalImplementation
 
     ~InterProcessPortalImplementation()
     {
-        // undeclare every subscriber before the state its callback touches goes away
         subscribers_.clear();
         wildcard_subscriber_.reset();
         liveliness_subscriber_.reset();
         ready_token_.reset();
         session_.reset();
+
+        // some libzenohc versions return from undeclare while a callback is still running on a
+        // Zenoh thread, but every version drops a callback only after its last call returns
+        std::unique_lock<std::mutex> lock(callback_mutex_);
+        callbacks_dropped_.wait(lock, [this]() { return live_callbacks_ == 0; });
     }
 
     /// \brief When using hold functionality, call when the process is ready to receive publications (typically done after most or all subscribe calls)
@@ -151,8 +169,13 @@ class InterProcessPortalImplementation
 
             liveliness_subscriber_ =
                 std::make_unique<::zenoh::Subscriber<void>>(session_->liveliness_declare_subscriber(
-                    ::zenoh::KeyExpr(hold_root_ + "/**"), [this](const ::zenoh::Sample& sample)
-                    { _on_liveliness(sample); }, ::zenoh::closures::none, std::move(options)));
+                    ::zenoh::KeyExpr(hold_root_ + "/**"),
+                    [this](const ::zenoh::Sample& sample)
+                    {
+                        _on_liveliness(sample);
+                        _callback_returned();
+                    },
+                    _track_callback(), std::move(options)));
         }
     }
 
@@ -269,8 +292,39 @@ class InterProcessPortalImplementation
         goby::glog.is_debug2() && goby::glog << "Zenoh: subscribing to " << key << std::endl;
 
         return session_->declare_subscriber(
-            ::zenoh::KeyExpr(key), [this](const ::zenoh::Sample& sample) { _on_sample(sample); },
-            ::zenoh::closures::none);
+            ::zenoh::KeyExpr(key),
+            [this](const ::zenoh::Sample& sample)
+            {
+                _on_sample(sample);
+                _callback_returned();
+            },
+            _track_callback());
+    }
+
+    // Zenoh drops a callback only after its last call returns, but orders the two inside
+    // uninstrumented Rust, so TSan is told of it: each call releases and the drop acquires
+    void _callback_returned()
+    {
+#ifdef GOBY_ZENOH_TSAN
+        __tsan_release(&live_callbacks_);
+#endif
+    }
+
+    std::function<void()> _track_callback()
+    {
+        {
+            std::lock_guard<std::mutex> lock(callback_mutex_);
+            ++live_callbacks_;
+        }
+        return [this]()
+        {
+#ifdef GOBY_ZENOH_TSAN
+            __tsan_acquire(&live_callbacks_);
+#endif
+            std::lock_guard<std::mutex> lock(callback_mutex_);
+            --live_callbacks_;
+            callbacks_dropped_.notify_all();
+        };
     }
 
     // runs on a Zenoh thread
@@ -362,6 +416,10 @@ class InterProcessPortalImplementation
     std::mutex rx_mutex_;
     std::deque<std::string> rx_;
     std::set<std::string> ready_clients_;
+
+    std::mutex callback_mutex_;
+    std::condition_variable callbacks_dropped_;
+    int live_callbacks_{0};
 };
 
 template <typename InnerTransporter = middleware::NullTransporter>

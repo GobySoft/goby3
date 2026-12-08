@@ -25,8 +25,8 @@ environment-template-armhf: &environment-template-armhf
 
 environment-template-ccache: &environment-template-ccache
   CCACHE_DIR: "/root/.ccache"
-  # one full build is ~370M, so this holds roughly two generations of objects
-  CCACHE_MAXSIZE: "1G"
+  # a ceiling only: ccache-finish.sh trims the cache to one build before it is saved
+  CCACHE_MAXSIZE: "3G"
   # apt dist-upgrade rewrites compiler mtimes without necessarily changing the binary
   CCACHE_COMPILERCHECK: "content"
 
@@ -53,39 +53,39 @@ environment-template-resolute: &environment-template-resolute
 ## Pre-declare Docker containers
 
 docker-base-bookworm: &docker-base-bookworm
-  - image: gobysoft/goby3-debian-build-base:12.1
+  - image: gobysoft/goby3-debian-build-base:12.2
 docker-arm64-bookworm: &docker-arm64-bookworm
-  - image: gobysoft/goby3-debian-build-arm64:12.1
+  - image: gobysoft/goby3-debian-build-arm64:12.2
 docker-armhf-bookworm: &docker-armhf-bookworm
-  - image: gobysoft/goby3-debian-build-armhf:12.1
+  - image: gobysoft/goby3-debian-build-armhf:12.2
 
 docker-base-trixie: &docker-base-trixie
-  - image: gobysoft/goby3-debian-build-base:13.1
+  - image: gobysoft/goby3-debian-build-base:13.2
 docker-arm64-trixie: &docker-arm64-trixie
-  - image: gobysoft/goby3-debian-build-arm64:13.1
+  - image: gobysoft/goby3-debian-build-arm64:13.2
 docker-armhf-trixie: &docker-armhf-trixie
-  - image: gobysoft/goby3-debian-build-armhf:13.1
+  - image: gobysoft/goby3-debian-build-armhf:13.2
     
 docker-base-jammy: &docker-base-jammy
-  - image: gobysoft/goby3-ubuntu-build-base:22.04.1
+  - image: gobysoft/goby3-ubuntu-build-base:22.04.2
 docker-arm64-jammy: &docker-arm64-jammy
-  - image: gobysoft/goby3-ubuntu-build-arm64:22.04.1
+  - image: gobysoft/goby3-ubuntu-build-arm64:22.04.2
 docker-armhf-jammy: &docker-armhf-jammy
-  - image: gobysoft/goby3-ubuntu-build-armhf:22.04.1
+  - image: gobysoft/goby3-ubuntu-build-armhf:22.04.2
 
 docker-base-noble: &docker-base-noble
-  - image: gobysoft/goby3-ubuntu-build-base:24.04.2
+  - image: gobysoft/goby3-ubuntu-build-base:24.04.3
 docker-arm64-noble: &docker-arm64-noble
-  - image: gobysoft/goby3-ubuntu-build-arm64:24.04.2
+  - image: gobysoft/goby3-ubuntu-build-arm64:24.04.3
 docker-armhf-noble: &docker-armhf-noble
-  - image: gobysoft/goby3-ubuntu-build-armhf:24.04.2
+  - image: gobysoft/goby3-ubuntu-build-armhf:24.04.3
 
 docker-base-resolute: &docker-base-resolute
-  - image: gobysoft/goby3-ubuntu-build-base:26.04.1
+  - image: gobysoft/goby3-ubuntu-build-base:26.04.2
 docker-arm64-resolute: &docker-arm64-resolute
-  - image: gobysoft/goby3-ubuntu-build-arm64:26.04.1
+  - image: gobysoft/goby3-ubuntu-build-arm64:26.04.2
 docker-armhf-resolute: &docker-armhf-resolute
-  - image: gobysoft/goby3-ubuntu-build-armhf:26.04.1
+  - image: gobysoft/goby3-ubuntu-build-armhf:26.04.2
     
 ## Pre-declare job templates
 job-template-amd64: &job-template-amd64
@@ -95,60 +95,48 @@ job-template-amd64: &job-template-amd64
     - checkout
     - run: &run-add-continuous-packages
         name: Add continuous build package sources.list (if not a tagged release)
-        # TODO: Remove check for gobysoft.gpg once all Docker containers move off apt-key (resolute/trixie and newer)
         command: |
           [ -z "${CIRCLE_TAG}" ] &&
-          (if [ -f /etc/apt/keyrings/gobysoft.gpg ]; then
-          echo "deb [signed-by=/etc/apt/keyrings/gobysoft.gpg] http://packages.gobysoft.org/ubuntu/continuous/ ${DISTRO_RELEASE_CODENAME}/"
-          else
-          echo "deb http://packages.gobysoft.org/ubuntu/continuous/ ${DISTRO_RELEASE_CODENAME}/"
-          fi >> /etc/apt/sources.list.d/gobysoft_continuous.list) || true
+          echo "deb [signed-by=/etc/apt/keyrings/gobysoft.gpg] http://packages.gobysoft.org/ubuntu/continuous/ ${DISTRO_RELEASE_CODENAME}/" >> /etc/apt/sources.list.d/gobysoft_continuous.list ||
+          true
     - run: &run-update-apt
         name: Update apt packages
-        # TODO: Remove libdccl5-dev from this command once all Docker containers are updated to include it
         command: |
           apt-get update
           apt-get dist-upgrade -y
-          apt-get install libdccl5-dev:${TARGET_ARCH} libdccl5:${TARGET_ARCH} dccl5-compiler -y || true
-    - run: &run-install-ccache
-        name: Install ccache
-        command: apt-get install -y ccache
     - restore_cache: &restore-ccache
         keys:
-          - ccache-v1-{{ .Environment.CIRCLE_JOB }}-{{ .Branch }}-{{ .Revision }}
-          - ccache-v1-{{ .Environment.CIRCLE_JOB }}-{{ .Branch }}-
-          - ccache-v1-{{ .Environment.CIRCLE_JOB }}-
+          - ccache-v2-{{ .Environment.CIRCLE_JOB }}-{{ .Branch }}-
+          - ccache-v2-{{ .Environment.CIRCLE_JOB }}-
     - run: &run-build
         name: Build
-        command: mkdir -p build && cd build && cmake -Denable_testing=ON -Dbuild_doc=ON -Dbuild_doc_pdf=OFF -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache .. && cmake --build . -- -j4
-    - run: &run-ccache-stats
-        name: Show ccache statistics
-        # zero afterwards so each build reports only its own hit rate
-        command: ccache --show-stats && ccache --zero-stats
+        # no build type: with debug info one build is too large to cache cheaply, and asserts stay on without it
+        command: mkdir -p build && cd build && cmake -Denable_testing=ON -Dbuild_doc=${BUILD_DOC:-ON} -Dbuild_doc_pdf=OFF -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache .. && cmake --build . -- -j4
+    - run: &run-ccache-finish
+        name: Show ccache statistics and trim the cache
+        command: .circleci/ccache-finish.sh
     - save_cache: &save-ccache
-        key: ccache-v1-{{ .Environment.CIRCLE_JOB }}-{{ .Branch }}-{{ .Revision }}
+        # the stamp only changes when the build added to the cache, so most pushes save nothing
+        key: ccache-v2-{{ .Environment.CIRCLE_JOB }}-{{ .Branch }}-{{ checksum "/tmp/ccache-stamp" }}
         paths:
           - /root/.ccache
     - run: &run-tests
         name: Run tests
-        command: cd build && ctest --output-on-failure
+        # the tests that share a port or file hold a RESOURCE_LOCK, so the rest can overlap
+        command: cd build && ctest --output-on-failure -j4 --output-junit ctest-junit.xml
+    - store_test_results: &store-test-results
+        path: build/ctest-junit.xml
 
 job-template-deb-amd64: &job-template-deb-amd64
   <<: *job-template-amd64
   steps:
     - run: *run-add-continuous-packages
-    - run: &run-add-zenoh-packages
-        name: Add the Eclipse Zenoh package repository
-        # Eclipse publishes Zenoh rather than the distributions or packages.gobysoft.org. The
-        # cross builds resolve libzenohc-dev for their host architecture from here too, so this
-        # step belongs to the template both they and the native builds share.
-        # Flat repository: one set of packages for every release, so no codename component.
-        command: |
-          apt-get update && apt-get -y install curl gnupg &&
-          install -d -m 0755 /etc/apt/keyrings &&
-          curl -fsSL https://download.eclipse.org/zenoh/debian-repo/zenoh-public-key | gpg --dearmor -o /etc/apt/keyrings/zenoh.gpg &&
-          echo "deb [signed-by=/etc/apt/keyrings/zenoh.gpg] https://download.eclipse.org/zenoh/debian-repo/ /" > /etc/apt/sources.list.d/eclipse_zenoh.list
     - run: *run-update-apt
+    # releases compile clean; continuous builds reuse the objects of the one before
+    - unless:
+        condition: << pipeline.git.tag >>
+        steps:
+          - restore_cache: *restore-ccache
     - run: &run-import-gpg
         name: Import GPG key
         command: echo -e "$GPG_KEY" | gpg --import
@@ -175,7 +163,7 @@ job-template-deb-amd64: &job-template-deb-amd64
           sed -i "s/DISTRORELEASEVERSION/${DISTRO_RELEASE_VERSION}/;s/DISTRORELEASECODENAME/${DISTRO_RELEASE_CODENAME}/" ${CIRCLE_WORKING_DIRECTORY}/debian/changelog
     - run: &run-install-build-deps
         name: Install build dependencies the image does not already have
-        # TODO: Remove once the Docker images are rebuilt and have the new (Python) dependencies.
+        # goby-debian can gain a dependency between image rebuilds
         command: |
           mkdir -p /root/build-deps && cd /root/build-deps &&
           apt-get update &&
@@ -192,7 +180,7 @@ job-template-deb-amd64: &job-template-deb-amd64
           quilt new 01-patch-version
           quilt add CMakeLists.txt
           # keep CMakeLists.txt's version, which leads the last tag between a release's version bump and its tag
-          export NEWVERSION_SUFFIX="$(echo ${NEWVERSION} | grep -o '+.*' || true)"
+          export NEWVERSION_SUFFIX="$(echo ${NEWVERSION} | grep -o '[~+].*' || true)"
           sed -i "s/^set(GOBY_VERSION_PATCH *\"\([^\"+]*\)[^\"]*\"/set(GOBY_VERSION_PATCH \"\1${NEWVERSION_SUFFIX}\"/" CMakeLists.txt
           quilt refresh                  
     - run: &run-build-pkg
@@ -201,18 +189,38 @@ job-template-deb-amd64: &job-template-deb-amd64
           export DPKG_BUILDPACKAGE_BUILD_TYPE="-B"
           # default is to do source and binary build
           [[ "${DO_SOURCE_BUILD}" == "true" ]] && DPKG_BUILDPACKAGE_BUILD_TYPE=""        
+          if [ -z "${CIRCLE_TAG}" ]; then
+            export CMAKE_C_COMPILER_LAUNCHER=ccache CMAKE_CXX_COMPILER_LAUNCHER=ccache
+            # dpkg-buildflags maps the source path to one named after the package version, which
+            # changes with every commit and would make every compile a ccache miss. Ignoring it
+            # leaves an older version's path in the debug info, which only the -dbgsym packages
+            # carry, and continuous builds don't make those.
+            export CCACHE_IGNOREOPTIONS='-fdebug-prefix-map=*'
+            export DEB_BUILD_OPTIONS="${DEB_BUILD_OPTIONS} noautodbgsym"
+            # Ubuntu's default LTO does its code generation at link time, which ccache can't cache
+            export DEB_BUILD_MAINT_OPTIONS="${DEB_BUILD_MAINT_OPTIONS:+${DEB_BUILD_MAINT_OPTIONS} }optimize=-lto"
+          fi
           CONFIG_SITE=/etc/dpkg-cross/cross-config.${TARGET_ARCH} && dpkg-buildpackage -k19478082E2F8D3FE -a${TARGET_ARCH} ${DPKG_BUILDPACKAGE_BUILD_TYPE}
+    - unless:
+        condition: << pipeline.git.tag >>
+        steps:
+          - run: *run-ccache-finish
+          - save_cache: *save-ccache
     - run: &run-store-next-build
         name: Store deb files for next build
         command: |
           mkdir -p /root/deb &&
           find .. -maxdepth 1 -type f -exec cp {}  /root/deb \; &&
           rm -f /root/deb/*-build-deps*.*
-    - run: &run-store-for-artifacts
-        name: Store deb files for storing artifacts
-        command: mkdir -p /tmp/deb && cp /root/deb/* /tmp/deb
-    - store_artifacts: &store
-        path: /tmp/deb
+    # continuous packages are published to packages.gobysoft.org by the same workflow
+    - when:
+        condition: << pipeline.git.tag >>
+        steps:
+          - run: &run-store-for-artifacts
+              name: Store deb files for storing artifacts
+              command: mkdir -p /tmp/deb && cp /root/deb/* /tmp/deb
+          - store_artifacts: &store
+              path: /tmp/deb
     - run: &remove-orig-source
         name: Remove original source file to avoid conflicts in merging
         command: |        
@@ -235,7 +243,8 @@ job-template-sanitizers: &job-template-sanitizers
   <<: *job-template-amd64
   environment:
     <<: *environment-template-common
-    <<: *environment-template-jammy
+    <<: *environment-template-ccache
+    <<: *environment-template-resolute
     <<: *environment-template-amd64
     SANITIZER_NUM_JOBS: 4
     TSAN_OPTIONS: "suppressions=/root/goby3/src/test/suppressions.tsan.txt history_size=6"
@@ -266,20 +275,29 @@ filter-template-non-master: &filter-template-non-master
         
 ## Begin actual config
 version: 2.1
+
+parameters:
+  # set by the nightly schedule trigger (Project Settings > Triggers)
+  run-nightly:
+    type: boolean
+    default: false
+
 workflows:
   commit:
+    unless: << pipeline.parameters.run-nightly >>
     jobs:
-
+      - cancel-superseded:
+          context: circleci-api
+          filters:
+            branches:
+              only:
+                - "3.0"
 
       - amd64-tsan-build:
           <<: *filter-template-non-master
-      - amd64-bookworm-build:        
-          <<: *filter-template-non-master
-      - amd64-trixie-build:
-          <<: *filter-template-non-master
+      # The oldest and newest toolchains. The package builds on 3.0 build and test every
+      # distribution.
       - amd64-jammy-build:
-          <<: *filter-template-non-master
-      - amd64-noble-build:
           <<: *filter-template-non-master
       - amd64-resolute-build:
           <<: *filter-template-non-master
@@ -289,6 +307,10 @@ workflows:
           <<: *filter-template-non-master
       - amd64-resolute-zenoh-build:
           <<: *filter-template-non-master
+
+      # too slow for every PR; on tags release-upload still waits for it
+      - amd64-resolute-abi-check:
+          <<: *filter-template-master-only
 
       - get-orig-source:
           <<: *filter-template-master-only
@@ -383,6 +405,7 @@ workflows:
             branches:
               ignore: /.*/
           requires:
+            - amd64-resolute-abi-check
             - amd64-bookworm-deb-build
             - amd64-trixie-deb-build
             - arm64-bookworm-deb-build
@@ -398,17 +421,28 @@ workflows:
             - amd64-resolute-deb-build
             - arm64-resolute-deb-build
             - armhf-resolute-deb-build
-            
-      - amd64-scan-build:
-          <<: *filter-template-master-only
-      - amd64-asan-build:
-          <<: *filter-template-master-only
-
 
 #      - amd64-ubsan-build:
 #          <<: *filter-template-master-only          
           
+  nightly:
+    when: << pipeline.parameters.run-nightly >>
+    jobs:
+      - amd64-scan-build
+      - amd64-asan-build
+
 jobs:
+
+  cancel-superseded:
+    docker: *docker-base-resolute
+    resource_class: small
+    environment:
+      PIPELINE_NUMBER: << pipeline.number >>
+    steps:
+      - checkout
+      - run:
+          name: Cancel the older workflows this one supersedes
+          command: .circleci/cancel-superseded.py
 
   get-orig-source:
     <<: *job-template-deb-amd64
@@ -422,9 +456,16 @@ jobs:
       - run:
           name: Get original source tarball
           command: |
-            # use long format for continuous builds so they always rank after release builds
-            [ -z "${CIRCLE_TAG}" ] && export DESCRIBE_ARGS="--long" || export DESCRIBE_ARGS=""
-            export NEWVERSION="$(git describe --tags HEAD ${DESCRIBE_ARGS} | sed 's/_/~/' | sed 's/-/+/g')"
+            CMAKE_VERSION="$(sed -n 's/^set(GOBY_VERSION_\(MAJOR\|MINOR\|PATCH\) *"\([^"]*\)")/\2/p' CMakeLists.txt | paste -sd.)"
+            if git rev-parse -q --verify "refs/tags/$(echo ${CMAKE_VERSION} | sed 's/~/_/')" > /dev/null; then
+              # use long format for continuous builds so they always rank after release builds
+              [ -z "${CIRCLE_TAG}" ] && export DESCRIBE_ARGS="--long" || export DESCRIBE_ARGS=""
+              export NEWVERSION="$(git describe --tags HEAD ${DESCRIBE_ARGS} | sed 's/_/~/' | sed 's/-/+/g')"
+            else
+              # CMakeLists.txt is ahead of the last release (a new minor series), so sort before it
+              LAST_TAG="$(git describe --tags --abbrev=0 --match "3.*" HEAD)"
+              export NEWVERSION="${CMAKE_VERSION}~$(git rev-list ${LAST_TAG}..HEAD --count)+g$(git rev-parse --short HEAD)"
+            fi
             git config tar.tar.xz.command "xz -c" &&
             mkdir -p /root/src &&
             git archive --prefix=goby3-${NEWVERSION}/ -o /root/src/goby3_${NEWVERSION}.orig.tar.xz HEAD;
@@ -444,23 +485,6 @@ jobs:
             - '*.tar.xz'
             - 'changelog'
 
-  amd64-bookworm-build:
-    <<: *job-template-amd64
-    docker: *docker-base-bookworm
-    environment:
-      <<: *environment-template-common
-      <<: *environment-template-ccache
-      <<: *environment-template-bookworm
-
-  amd64-trixie-build:
-    <<: *job-template-amd64
-    docker: *docker-base-trixie
-    environment:
-      <<: *environment-template-common
-      <<: *environment-template-ccache
-      <<: *environment-template-trixie
-
-
   amd64-jammy-build:
     <<: *job-template-amd64
     docker: *docker-base-jammy
@@ -468,14 +492,9 @@ jobs:
       <<: *environment-template-common
       <<: *environment-template-ccache
       <<: *environment-template-jammy
-
-  amd64-noble-build:
-    <<: *job-template-amd64
-    docker: *docker-base-noble
-    environment:
-      <<: *environment-template-common
-      <<: *environment-template-ccache
-      <<: *environment-template-noble
+      # the docs (Doxygen and the interface diagrams) are built by amd64-resolute-build, and
+      # ccache can't speed them up
+      BUILD_DOC: "OFF"
 
   amd64-resolute-build:
     <<: *job-template-amd64
@@ -484,6 +503,35 @@ jobs:
       <<: *environment-template-common
       <<: *environment-template-ccache
       <<: *environment-template-resolute
+
+  # Patch releases must keep the ABI of their series (see scripts/abi_check.sh)
+  amd64-resolute-abi-check:
+    <<: *job-template-amd64
+    docker: *docker-base-resolute
+    environment:
+      <<: *environment-template-common
+      <<: *environment-template-ccache
+      <<: *environment-template-resolute
+    steps:
+      - checkout
+      - run:
+          name: Fetch release tags
+          # without them the check would find no release to compare against and pass
+          command: git fetch --force --tags origin
+      - run: *run-add-continuous-packages
+      - run: *run-update-apt
+      - run:
+          name: Install apt packages
+          command: apt-get install -y abigail-tools
+      - restore_cache: *restore-ccache
+      - run:
+          name: Check ABI against the latest release of this series
+          # the script logs each build to a file, so a cold build prints nothing for its whole length
+          no_output_timeout: 60m
+          # a fixed work directory keeps the base release's paths, and so its ccache entries, stable
+          command: scripts/abi_check.sh --jobs 4 --work-dir /root/abi-check -- -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+      - run: *run-ccache-finish
+      - save_cache: *save-ccache
 
   amd64-resolute-minimal-build:
     docker:
@@ -504,19 +552,24 @@ jobs:
             install -d -m 0755 /etc/apt/keyrings
             gpg --keyserver keyserver.ubuntu.com --recv-keys ${GOBYSOFT_SIGNING_KEY} && gpg --export ${GOBYSOFT_SIGNING_KEY} >/etc/apt/keyrings/gobysoft.gpg
             echo "deb [signed-by=/etc/apt/keyrings/gobysoft.gpg] http://packages.gobysoft.org/$(. /etc/os-release; echo "$ID")/${COMPONENT}/ $(. /etc/os-release; echo "$VERSION_CODENAME")/" >/etc/apt/sources.list.d/gobysoft_${COMPONENT}.list
+            # as the image-based jobs do, anything but a tagged release also builds against continuous
+            [ -z "${CIRCLE_TAG}" ] &&
+            echo "deb [signed-by=/etc/apt/keyrings/gobysoft.gpg] http://packages.gobysoft.org/$(. /etc/os-release; echo "$ID")/continuous/ $(. /etc/os-release; echo "$VERSION_CODENAME")/" >/etc/apt/sources.list.d/gobysoft_continuous.list ||
+            true
       - run:
           name: Install apt packages
           command: |
             apt-get update &&
-            apt-get -y install ccache git build-essential cmake libboost-dev libboost-system-dev libboost-date-time-dev libboost-program-options-dev libboost-filesystem-dev libboost-process-dev libprotobuf-dev libprotoc-dev protobuf-compiler libproj-dev libdccl4-dev dccl4-compiler
+            apt-get -y install ccache git build-essential cmake libboost-dev libboost-system-dev libboost-date-time-dev libboost-program-options-dev libboost-filesystem-dev libboost-process-dev libprotobuf-dev libprotoc-dev protobuf-compiler libproj-dev libdccl5-dev dccl5-compiler
       - checkout
       - restore_cache: *restore-ccache
       - run:
           name: Build
           command: mkdir -p build && cd build && cmake -Denable_testing=ON -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache .. && cmake --build . -- -j4
-      - run: *run-ccache-stats
+      - run: *run-ccache-finish
       - save_cache: *save-ccache
       - run: *run-tests
+      - store_test_results: *store-test-results
 
   # The only job with Julia. Everything the Julia bindings need is here rather than in the
   # images, so the other jobs keep building without it exactly as before. Nothing but this
@@ -527,6 +580,7 @@ jobs:
     resource_class: large
     working_directory: /root/goby3
     environment:
+      <<: *environment-template-ccache
       DEBIAN_FRONTEND: "noninteractive"
       DEBIAN_PRIORITY: "critical"
       # Julia is installed from the official generic Linux tarball rather than a distribution
@@ -542,6 +596,10 @@ jobs:
             install -d -m 0755 /etc/apt/keyrings
             gpg --keyserver keyserver.ubuntu.com --recv-keys ${GOBYSOFT_SIGNING_KEY} && gpg --export ${GOBYSOFT_SIGNING_KEY} >/etc/apt/keyrings/gobysoft.gpg
             echo "deb [signed-by=/etc/apt/keyrings/gobysoft.gpg] http://packages.gobysoft.org/$(. /etc/os-release; echo "$ID")/${COMPONENT}/ $(. /etc/os-release; echo "$VERSION_CODENAME")/" >/etc/apt/sources.list.d/gobysoft_${COMPONENT}.list
+            # as the image-based jobs do, anything but a tagged release also builds against continuous
+            [ -z "${CIRCLE_TAG}" ] &&
+            echo "deb [signed-by=/etc/apt/keyrings/gobysoft.gpg] http://packages.gobysoft.org/$(. /etc/os-release; echo "$ID")/continuous/ $(. /etc/os-release; echo "$VERSION_CODENAME")/" >/etc/apt/sources.list.d/gobysoft_continuous.list ||
+            true
       - run:
           name: Install apt packages
           # the minimal build's dependencies, plus zeromq for the application the test builds and
@@ -549,37 +607,60 @@ jobs:
           # cppzmq-dev, not libzmq3-dev, is what carries the zmq.hpp that FindZeroMQ looks for
           command: |
             apt-get update &&
-            apt-get -y install git wget ca-certificates build-essential cmake libboost-dev libboost-system-dev libboost-date-time-dev libboost-program-options-dev libboost-filesystem-dev libboost-process-dev libprotobuf-dev libprotoc-dev protobuf-compiler libproj-dev libdccl4-dev dccl4-compiler cppzmq-dev libzmq3-dev python3 python3-yaml
+            apt-get -y install ccache git wget ca-certificates build-essential cmake libboost-dev libboost-system-dev libboost-date-time-dev libboost-program-options-dev libboost-filesystem-dev libboost-process-dev libprotobuf-dev libprotoc-dev protobuf-compiler libproj-dev libdccl5-dev dccl5-compiler cppzmq-dev libzmq3-dev python3 python3-yaml
+      - run:
+          name: Note the Julia version and week for the cache key
+          # Cache keys cannot read a job's own environment variables, only checksum a file. The
+          # week makes the cache refresh, so new releases of CxxWrap and Goby.jl's other
+          # dependencies still reach this job.
+          command: echo "${JULIA_VERSION} $(date -u +%G-%V)" > /tmp/julia-version
+      - restore_cache:
+          keys:
+            - julia-v1-{{ checksum "/tmp/julia-version" }}
       - run:
           name: Install Julia and CxxWrap
           # JlCxx, whose headers the generated bridge links against, comes with CxxWrap.jl
           command: |
-            wget -qO /tmp/julia.tar.gz \
-              "https://julialang-s3.julialang.org/bin/linux/x64/${JULIA_VERSION%.*}/julia-${JULIA_VERSION}-linux-x86_64.tar.gz"
-            mkdir -p /opt/julia
-            tar xzf /tmp/julia.tar.gz -C /opt/julia --strip-components=1
+            if [ ! -x /opt/julia/bin/julia ]; then
+              wget -qO /tmp/julia.tar.gz \
+                "https://julialang-s3.julialang.org/bin/linux/x64/${JULIA_VERSION%.*}/julia-${JULIA_VERSION}-linux-x86_64.tar.gz"
+              mkdir -p /opt/julia
+              tar xzf /tmp/julia.tar.gz -C /opt/julia --strip-components=1
+            fi
             ln -sf /opt/julia/bin/julia /usr/local/bin/julia
             julia --version
             julia -e 'import Pkg; Pkg.add("CxxWrap")'
       - checkout
+      - restore_cache: *restore-ccache
       - run:
           name: Build
           # build_julia and the conformance test are requested explicitly rather than left to
           # autodetection or their default, so that a missing piece fails the job instead of
           # quietly dropping the tests from it. This is the only job that runs the conformance
-          # test, which is why it is off by default everywhere else.
-          command: mkdir -p build && cd build && cmake -Denable_testing=ON -Dbuild_julia=ON -Dbuild_zeromq=ON -Dbuild_python=OFF -Denable_interface_conformance_test=ON .. && cmake --build . -- -j4
+          # test, which is why it is off by default everywhere else. Only the Julia test app and
+          # what it links are built: amd64-resolute-build builds and tests the rest.
+          command: mkdir -p build && cd build && cmake -Denable_testing=ON -Dbuild_julia=ON -Dbuild_zeromq=ON -Dbuild_python=OFF -Denable_interface_conformance_test=ON -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache .. && cmake --build . --target goby_test_julia_app -- -j4
       - run:
           name: Check that the Julia tests are registered
           command: |
             cd build
-            for _test in goby_test_julia_app goby_test_interface_conformance; do
+            for _test in goby_test_julia_app goby_test_julia_interthread goby_test_interface_conformance; do
               if ! ctest -N -R "^${_test}$" | grep -q "${_test}"; then
                 echo "${_test} is not registered: it would be silently skipped"
                 exit 1
               fi
             done
-      - run: *run-tests
+      - run: *run-ccache-finish
+      - save_cache: *save-ccache
+      - run:
+          name: Run the Julia tests
+          command: cd build && ctest --output-on-failure -R '^goby_test_(julia_app|julia_interthread|interface_conformance)$'
+      - save_cache:
+          # after the tests, so the depot holds what they add and precompile
+          key: julia-v1-{{ checksum "/tmp/julia-version" }}
+          paths:
+            - /opt/julia
+            - /root/.julia
 
   # The only job with Zenoh. Eclipse publishes it rather than the distributions or
   # packages.gobysoft.org, so its repository is added here rather than in the images and every
@@ -603,6 +684,10 @@ jobs:
             install -d -m 0755 /etc/apt/keyrings
             gpg --keyserver keyserver.ubuntu.com --recv-keys ${GOBYSOFT_SIGNING_KEY} && gpg --export ${GOBYSOFT_SIGNING_KEY} >/etc/apt/keyrings/gobysoft.gpg
             echo "deb [signed-by=/etc/apt/keyrings/gobysoft.gpg] http://packages.gobysoft.org/$(. /etc/os-release; echo "$ID")/${COMPONENT}/ $(. /etc/os-release; echo "$VERSION_CODENAME")/" >/etc/apt/sources.list.d/gobysoft_${COMPONENT}.list
+            # as the image-based jobs do, anything but a tagged release also builds against continuous
+            [ -z "${CIRCLE_TAG}" ] &&
+            echo "deb [signed-by=/etc/apt/keyrings/gobysoft.gpg] http://packages.gobysoft.org/$(. /etc/os-release; echo "$ID")/continuous/ $(. /etc/os-release; echo "$VERSION_CODENAME")/" >/etc/apt/sources.list.d/gobysoft_continuous.list ||
+            true
       - run:
           name: Install Eclipse Zenoh package repository
           # flat repository: one set of packages for every release, so no codename component
@@ -613,7 +698,7 @@ jobs:
           name: Install apt packages
           command: |
             apt-get update &&
-            apt-get -y install ccache git build-essential cmake libboost-dev libboost-system-dev libboost-date-time-dev libboost-program-options-dev libboost-filesystem-dev libboost-process-dev libprotobuf-dev libprotoc-dev protobuf-compiler libproj-dev libdccl4-dev dccl4-compiler libzenohc-dev libzenohcpp-dev
+            apt-get -y install ccache git build-essential cmake libboost-dev libboost-system-dev libboost-date-time-dev libboost-program-options-dev libboost-filesystem-dev libboost-process-dev libprotobuf-dev libprotoc-dev protobuf-compiler libproj-dev libdccl5-dev dccl5-compiler libzenohc-dev libzenohcpp-dev
       - checkout
       - restore_cache: *restore-ccache
       - run:
@@ -631,15 +716,17 @@ jobs:
                 exit 1
               fi
             done
-      - run: *run-ccache-stats
+      - run: *run-ccache-finish
       - save_cache: *save-ccache
       - run: *run-tests
+      - store_test_results: *store-test-results
 
   amd64-bookworm-deb-build:
     <<: *job-template-deb-amd64
     docker: *docker-base-bookworm
     environment:
       <<: *environment-template-common
+      <<: *environment-template-ccache
       <<: *environment-template-bookworm
       <<: *environment-template-amd64      
   arm64-bookworm-deb-build: 
@@ -647,6 +734,7 @@ jobs:
     docker: *docker-arm64-bookworm
     environment:
       <<: *environment-template-common
+      <<: *environment-template-ccache
       <<: *environment-template-bookworm
       <<: *environment-template-arm64
   armhf-bookworm-deb-build: 
@@ -654,6 +742,7 @@ jobs:
     docker: *docker-armhf-bookworm
     environment:
       <<: *environment-template-common
+      <<: *environment-template-ccache
       <<: *environment-template-bookworm
       <<: *environment-template-armhf
   amd64-trixie-deb-build:
@@ -661,6 +750,7 @@ jobs:
     docker: *docker-base-trixie
     environment:
       <<: *environment-template-common
+      <<: *environment-template-ccache
       <<: *environment-template-trixie
       <<: *environment-template-amd64
   arm64-trixie-deb-build:
@@ -668,6 +758,7 @@ jobs:
     docker: *docker-arm64-trixie
     environment:
       <<: *environment-template-common
+      <<: *environment-template-ccache
       <<: *environment-template-trixie
       <<: *environment-template-arm64
   armhf-trixie-deb-build:
@@ -675,6 +766,7 @@ jobs:
     docker: *docker-armhf-trixie
     environment:
       <<: *environment-template-common
+      <<: *environment-template-ccache
       <<: *environment-template-trixie
       <<: *environment-template-armhf
   amd64-jammy-deb-build:
@@ -682,6 +774,7 @@ jobs:
     docker: *docker-base-jammy
     environment:
       <<: *environment-template-common
+      <<: *environment-template-ccache
       <<: *environment-template-jammy
       <<: *environment-template-amd64
   arm64-jammy-deb-build: 
@@ -689,6 +782,7 @@ jobs:
     docker: *docker-arm64-jammy
     environment:
       <<: *environment-template-common
+      <<: *environment-template-ccache
       <<: *environment-template-jammy
       <<: *environment-template-arm64
   armhf-jammy-deb-build: 
@@ -696,6 +790,7 @@ jobs:
     docker: *docker-armhf-jammy
     environment:
       <<: *environment-template-common
+      <<: *environment-template-ccache
       <<: *environment-template-jammy
       <<: *environment-template-armhf
   amd64-noble-deb-build:
@@ -703,6 +798,7 @@ jobs:
     docker: *docker-base-noble
     environment:
       <<: *environment-template-common
+      <<: *environment-template-ccache
       <<: *environment-template-noble
       <<: *environment-template-amd64
   arm64-noble-deb-build: 
@@ -710,6 +806,7 @@ jobs:
     docker: *docker-arm64-noble
     environment:
       <<: *environment-template-common
+      <<: *environment-template-ccache
       <<: *environment-template-noble
       <<: *environment-template-arm64
   armhf-noble-deb-build: 
@@ -717,6 +814,7 @@ jobs:
     docker: *docker-armhf-noble
     environment:
       <<: *environment-template-common
+      <<: *environment-template-ccache
       <<: *environment-template-noble
       <<: *environment-template-armhf
   amd64-resolute-deb-build:
@@ -724,6 +822,7 @@ jobs:
     docker: *docker-base-resolute
     environment:
       <<: *environment-template-common
+      <<: *environment-template-ccache
       <<: *environment-template-resolute
       <<: *environment-template-amd64
   arm64-resolute-deb-build:
@@ -731,6 +830,7 @@ jobs:
     docker: *docker-arm64-resolute
     environment:
       <<: *environment-template-common
+      <<: *environment-template-ccache
       <<: *environment-template-resolute
       <<: *environment-template-arm64
   armhf-resolute-deb-build:
@@ -738,6 +838,7 @@ jobs:
     docker: *docker-armhf-resolute
     environment:
       <<: *environment-template-common
+      <<: *environment-template-ccache
       <<: *environment-template-resolute
       <<: *environment-template-armhf
       
@@ -766,9 +867,14 @@ jobs:
       - checkout
       - run: *run-add-continuous-packages
       - run: *run-update-apt
+      - restore_cache: *restore-ccache
       - run:
           name: Build with AddressSanitizer (and LeakSanitizer)
-          command: mkdir -p build && cd build && cmake -DSANITIZE_ADDRESS=ON -Denable_testing=ON -Denable_llvm=OFF .. && cmake --build . -- -j${SANITIZER_NUM_JOBS}
+          # An instrumented Python extension can't load into the uninstrumented interpreter, and
+          # libzenohc's Rust threads aren't instrumented, so neither binding is built here
+          command: mkdir -p build && cd build && cmake -DSANITIZE_ADDRESS=ON -Denable_testing=ON -Denable_llvm=OFF -Dbuild_python=OFF -Dbuild_zenoh=OFF -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache .. && cmake --build . -- -j${SANITIZER_NUM_JOBS}
+      - run: *run-ccache-finish
+      - save_cache: *save-ccache
       - run: &run-tests-sanitizers
           name: Run tests
           command: cd build && ctest --output-on-failure
@@ -790,11 +896,7 @@ jobs:
           # on Linux kernels >= 6.x. See https://stackoverflow.com/questions/77850769
           name: Set mmap_rnd_bits for ThreadSanitizer compatibility
           command: sudo sysctl vm.mmap_rnd_bits=28
-      - restore_cache:
-          keys:
-            - ccache-v1-{{ .Environment.CIRCLE_JOB }}-{{ .Branch }}-{{ .Revision }}
-            - ccache-v1-{{ .Environment.CIRCLE_JOB }}-{{ .Branch }}-
-            - ccache-v1-{{ .Environment.CIRCLE_JOB }}-
+      - restore_cache: *restore-ccache
       - run:
           name: Start build container
           command: |
@@ -804,9 +906,9 @@ jobs:
               -v /home/circleci/ccache:/root/.ccache \
               -e TSAN_OPTIONS="suppressions=/root/goby3/src/test/suppressions.tsan.txt history_size=6" \
               -e CCACHE_DIR="/root/.ccache" \
-              -e CCACHE_MAXSIZE="1G" \
+              -e CCACHE_MAXSIZE="3G" \
               -e CCACHE_COMPILERCHECK="content" \
-              gobysoft/goby3-ubuntu-build-base:26.04.1 \
+              gobysoft/goby3-ubuntu-build-base:26.04.2 \
               sleep infinity
             # Fix git "dubious ownership" (host checkout owned by circleci, container runs as root)
             docker exec tsan-build git config --global --add safe.directory /root/goby3
@@ -818,18 +920,22 @@ jobs:
             true
       - run:
           name: Update apt packages in container
-          command: docker exec tsan-build bash -c "apt-get update && apt-get dist-upgrade -y && apt-get install -y ccache"
+          command: docker exec tsan-build bash -c "apt-get update && apt-get dist-upgrade -y"
       - run:
           name: Build with ThreadSanitizer
-          command: docker exec tsan-build bash -c "mkdir -p /root/goby3/build && cd /root/goby3/build && cmake -DSANITIZE_THREAD=ON -Denable_testing=ON -Denable_llvm=OFF -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache .. && cmake --build . -- -j${SANITIZER_NUM_JOBS}"
+          # build_zenoh is explicit so that a missing Zenoh fails the job rather than dropping its tests;
+          # python is off because an uninstrumented python3 cannot dlopen a TSan extension ("cannot
+          # allocate memory in static TLS block")
+          command: docker exec tsan-build bash -c "mkdir -p /root/goby3/build && cd /root/goby3/build && cmake -DSANITIZE_THREAD=ON -Denable_testing=ON -Denable_llvm=OFF -Dbuild_zenoh=ON -Dbuild_python=OFF -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache .. && cmake --build . -- -j${SANITIZER_NUM_JOBS}"
       - run:
-          name: Show ccache statistics
+          name: Show ccache statistics and trim the cache
           command: |
-            docker exec tsan-build bash -c "ccache --show-stats && ccache --zero-stats"
+            docker exec -e CIRCLE_SHA1 tsan-build /root/goby3/.circleci/ccache-finish.sh
             # the container writes the cache as root; save_cache runs as circleci
             sudo chown -R circleci:circleci /home/circleci/ccache
+            cp /home/circleci/ccache/ci-stamp /tmp/ccache-stamp
       - save_cache:
-          key: ccache-v1-{{ .Environment.CIRCLE_JOB }}-{{ .Branch }}-{{ .Revision }}
+          key: ccache-v2-{{ .Environment.CIRCLE_JOB }}-{{ .Branch }}-{{ checksum "/tmp/ccache-stamp" }}
           paths:
             - /home/circleci/ccache
       - run:
@@ -852,27 +958,35 @@ jobs:
       <<: *environment-template-resolute
       <<: *environment-template-amd64
       UPLOAD_DESTINATION: "gobysoft-continuous"
-    steps: &steps-upload
+    steps:
       - checkout
-      - add_ssh_keys:
+      - add_ssh_keys: &upload-ssh-keys
           fingerprints:
             - "cd:15:c9:43:48:20:c9:56:58:9e:91:01:74:0d:fe:d2"
       - run: *run-import-gpg
-      - attach_workspace:
+      # one workspace holds both the packages and the original source
+      - attach_workspace: &attach-deb-workspace
           at: /root/deb
-      - attach_workspace: *attach-src-workspace
-      - run:
-          name: Move original source into output directory
-          command: mv /root/src/* /root/deb
-      - run:
+      - run: &run-upload-packages
           name: Upload packages to packages.gobysoft.org
           command: |
             echo 'trusted-key A8E48CFF6650A07F6EF2B9AD19478082E2F8D3FE' >> ~/.gnupg/gpg.conf
             echo '|1|HjIjI40ko7XtgqXNK8DNuiVcy4Q=|7PEGcXNRmsj1tzGeRjb9UgWIWwE= ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIK8LmTLyo7inmKCa28F2JZBSpQFT1VrwnFpeV1v6PlQE' >> ~/.ssh/known_hosts
-            for change_file in /root/deb/*.changes;
-            do dput -c ${CIRCLE_WORKING_DIRECTORY}/.circleci/dput.cf ${UPLOAD_DESTINATION} $change_file;
+            cd /root/deb
+            upload() {
+              echo "$(date -u +%T) start $2"
+              dput -c "${CIRCLE_WORKING_DIRECTORY}/.circleci/dput.cf" "$1" "$2"
+              echo "$(date -u +%T) done $2"
+            }
+            export -f upload
+            # The amd64 uploads carry the source, and every distribution's shares one original
+            # tarball that mini-dinstall moves out of incoming: those go one at a time, each
+            # installed before the next. The rest share no files, so they are sent together
+            # and installed by the first mini-dinstall run that follows.
+            ls *.changes | grep -v '_amd64\.changes$' | xargs -r -P 4 -I{} bash -eo pipefail -c 'upload "${UPLOAD_DESTINATION}-queue" {}'
+            for change_file in *_amd64.changes; do
+              upload "${UPLOAD_DESTINATION}" "${change_file}"
             done
-          
 
   release-upload:
     <<: *job-template-upload
@@ -881,4 +995,9 @@ jobs:
       <<: *environment-template-resolute
       <<: *environment-template-amd64
       UPLOAD_DESTINATION: "gobysoft-release"
-    steps: *steps-upload
+    steps:
+      - checkout
+      - add_ssh_keys: *upload-ssh-keys
+      - run: *run-import-gpg
+      - attach_workspace: *attach-deb-workspace
+      - run: *run-upload-packages

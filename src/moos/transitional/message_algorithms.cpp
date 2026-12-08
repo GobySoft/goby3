@@ -1,4 +1,4 @@
-// Copyright 2009-2021:
+// Copyright 2009-2026:
 //   GobySoft, LLC (2013-)
 //   Massachusetts Institute of Technology (2007-2014)
 //   Community contributors (see AUTHORS file)
@@ -24,6 +24,7 @@
 
 #include <algorithm> // for max
 #include <memory>    // for shared_ptr, __s...
+#include <mutex>     // for mutex, lock_guard
 
 #include <boost/algorithm/string/classification.hpp> // for is_any_ofF, is_...
 #include <boost/algorithm/string/erase.hpp>          // for erase_all_copy
@@ -39,17 +40,44 @@
 goby::moos::transitional::DCCLAlgorithmPerformer*
     goby::moos::transitional::DCCLAlgorithmPerformer::inst_ = nullptr;
 
+namespace
+{
+// every MOOSTranslator adds its algorithms, and translators may be built on several threads;
+// here rather than a member so that the class layout is unchanged
+std::mutex algorithms_mutex;
+} // namespace
+
 // singleton class, use this to get pointer
 goby::moos::transitional::DCCLAlgorithmPerformer*
 goby::moos::transitional::DCCLAlgorithmPerformer::getInstance()
 {
+    std::lock_guard<std::mutex> lock(algorithms_mutex);
     if (!inst_)
         inst_ = new DCCLAlgorithmPerformer();
 
     return (inst_);
 }
 
-void goby::moos::transitional::DCCLAlgorithmPerformer::deleteInstance() { delete inst_; }
+void goby::moos::transitional::DCCLAlgorithmPerformer::deleteInstance()
+{
+    std::lock_guard<std::mutex> lock(algorithms_mutex);
+    delete inst_;
+    inst_ = nullptr;
+}
+
+void goby::moos::transitional::DCCLAlgorithmPerformer::add_algorithm(const std::string& name,
+                                                                     AlgFunction1 func)
+{
+    std::lock_guard<std::mutex> lock(algorithms_mutex);
+    adv_map1_[name] = std::move(func);
+}
+
+void goby::moos::transitional::DCCLAlgorithmPerformer::add_adv_algorithm(const std::string& name,
+                                                                         AlgFunction2 func)
+{
+    std::lock_guard<std::mutex> lock(algorithms_mutex);
+    adv_map2_[name] = std::move(func);
+}
 
 void goby::moos::transitional::DCCLAlgorithmPerformer::algorithm(
     DCCLMessageVal& in, unsigned array_index, const std::string& algorithm,
@@ -88,16 +116,23 @@ void goby::moos::transitional::DCCLAlgorithmPerformer::algorithm(
 void goby::moos::transitional::DCCLAlgorithmPerformer::run_algorithm(
     const std::string& algorithm, DCCLMessageVal& in, const std::vector<DCCLMessageVal>& ref)
 {
-    // short form for simple algorithms
-    if (adv_map1_.count(algorithm))
+    // copied so that the algorithm runs without the lock held
+    AlgFunction1 func1;
+    AlgFunction2 func2;
     {
-        adv_map1_.find(algorithm)->second(in);
+        std::lock_guard<std::mutex> lock(algorithms_mutex);
+        // short form for simple algorithms
+        if (adv_map1_.count(algorithm))
+            func1 = adv_map1_.find(algorithm)->second;
+        // longer form for more demanding algorithms
+        else if (adv_map2_.count(algorithm))
+            func2 = adv_map2_.find(algorithm)->second;
     }
-    // longer form for more demanding algorithms
-    else if (adv_map2_.count(algorithm))
-    {
-        adv_map2_.find(algorithm)->second(in, ref);
-    }
+
+    if (func1)
+        func1(in);
+    else if (func2)
+        func2(in, ref);
 }
 
 // check validity of algorithm name and references
@@ -113,8 +148,13 @@ void goby::moos::transitional::DCCLAlgorithmPerformer::check_algorithm(const std
 
     // check if the algorithm exists
     // but ignore if no algorithms loaded (to use for testing tools)
-    if ((adv_map1_.size() || adv_map2_.size()) && !adv_map1_.count(ref_vars.at(0)) &&
-        !adv_map2_.count(ref_vars.at(0)))
+    bool unknown;
+    {
+        std::lock_guard<std::mutex> lock(algorithms_mutex);
+        unknown = (adv_map1_.size() || adv_map2_.size()) && !adv_map1_.count(ref_vars.at(0)) &&
+                  !adv_map2_.count(ref_vars.at(0));
+    }
+    if (unknown)
         throw(goby::acomms::DCCLException("unknown algorithm defined: " + ref_vars.at(0)));
 
     for (std::vector<std::string>::size_type i = 1, n = ref_vars.size(); i < n; ++i)

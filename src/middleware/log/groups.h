@@ -1,4 +1,4 @@
-// Copyright 2009-2022:
+// Copyright 2009-2026:
 //   GobySoft, LLC (2013-)
 //   Massachusetts Institute of Technology (2007-2014)
 //   Community contributors (see AUTHORS file)
@@ -34,6 +34,7 @@ namespace middleware
 namespace groups
 {
 constexpr goby::middleware::Group logger_request{"goby::logger::request"};
+constexpr goby::middleware::Group logger_status{"goby::logger::status"};
 
 } // namespace groups
 } // namespace middleware

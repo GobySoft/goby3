@@ -1,5 +1,6 @@
 syntax = "proto2";
 import "goby/middleware/protobuf/app_config.proto";
+import "goby/middleware/protobuf/log_rules.proto";
 import "goby/protobuf/option_extensions.proto";
 
 package goby.apps.middleware.protobuf;
@@ -50,7 +51,7 @@ message LogConvertToolConfig
     optional string output_file = 20 [(goby.field) = {
         description: "Output file to write (default is determined by input_file name "
                      "and output format, e.g. vehicle_20200204T121314.txt for "
-                     "DEBUG_TEXT, vehicle_20200204T121314.h5 for HDF5) [can omit --output_file if 2nd parameter]. Can only specify when single --input_file."
+                     "DEBUG_TEXT, vehicle_20200204T121314.h5 for HDF5, vehicle_20200204T121314.nc for NETCDF, vehicle_20200204T121314_subset.goby for GOBY) [can omit --output_file if 2nd parameter; for GOBY only if that file does not exist yet]. Can only specify when single --input_file. Must not be the input_file."
         cfg { position: { enable: true }, cli_short: "o" }
     }];
 
@@ -59,6 +60,8 @@ message LogConvertToolConfig
         DEBUG_TEXT = 1;
         HDF5 = 2;
         JSON = 3;
+        GOBY = 4;
+        NETCDF = 5;
     }
 
     optional OutputFormat format = 30 [
@@ -87,6 +90,38 @@ message LogConvertToolConfig
         cfg { action: ADVANCED }
     }];
 
+    optional bool hdf5_include_descriptors = 34 [
+        default = false,
+        (goby.field) = {
+            description: "Write Protobuf descriptors to HDF5: fields whose type is from google/protobuf/descriptor.proto (e.g. the FileDescriptorProtos in intervehicle Subscription metadata) and entries of these types, which are otherwise left out"
+            cfg { action: ADVANCED }
+        }
+    ];
+
+    optional int32 hdf5_max_buffer_mb = 35 [
+        default = 32,
+        (goby.field) = {
+            description: "Bound on the memory used to buffer messages for HDF5: when the estimate for all buffered messages exceeds this many MB, the largest message type is written out (making its datasets chunked). 0 holds every message until the end (or until --hdf5_chunk_length)"
+            cfg { action: ADVANCED }
+        }
+    ];
+
+    optional int32 netcdf_max_buffer_mb = 36 [
+        default = 32,
+        (goby.field) = {
+            description: "Bound on the memory used to buffer messages for NETCDF: when the estimate for all buffered messages exceeds this many MB, the largest message type is written out. 0 holds every message until the end"
+            cfg { action: ADVANCED }
+        }
+    ];
+
+    optional int32 netcdf_compression_level = 37 [
+        default = 0,
+        (goby.field) = {
+            description: "Compress NETCDF variables: a value from 0 (no compression) to 9 (max compression)"
+            cfg { action: ADVANCED }
+        }
+    ];
+
     repeated string load_shared_library = 40
         [(goby.field).description =
              "Load a shared library (e.g., to load Protobuf files)"];
@@ -98,4 +133,57 @@ message LogConvertToolConfig
             cfg { cli_short: "j" }
         }
     ];
+
+    repeated goby.middleware.protobuf.LogCondition condition = 50 [
+        (goby.field).description =
+            "Named condition for 'rule' (as in goby_logger), updated from the input's messages. "
+            "Each input file starts from 'initial'"
+    ];
+    repeated goby.middleware.protobuf.LogRule rule = 51 [
+        (goby.field).description =
+            "Rules (as in goby_logger) choosing which entries to convert, applied after the "
+            "regexes: the first matching rule whose conditions hold decides, otherwise "
+            "default_action"
+    ];
+    optional goby.middleware.protobuf.LogRule.Action default_action = 52 [
+        default = INCLUDE,
+        (goby.field).description = "Action for entries that no rule decides"
+    ];
+
+    message CFMessageOverride
+    {
+        required string type = 1
+            [(goby.field).description = "Full Protobuf name of the message"];
+        optional goby.CFGroup cf = 2;
+    }
+    repeated CFMessageOverride cf_message = 60 [(goby.field) = {
+        description: "CF metadata for a message type, added to (and overriding) its (goby.msg).cf option"
+        cfg { action: ADVANCED }
+    }];
+
+    message CFVariableOverride
+    {
+        required string type = 1 [
+            (goby.field).description =
+                "Full Protobuf name of the message that holds the field (which may itself be embedded in the logged message)"
+        ];
+        required string field = 2 [
+            (goby.field).description =
+                "Field name, or a path through embedded messages (e.g. 'sample.temp')"
+        ];
+        optional string udunits = 3 [
+            (goby.field).description =
+                "UDUNITS-2 unit of the field (e.g. 'degC'), used in place of its (dccl.field).udunits option"
+        ];
+        optional goby.CFVariable cf = 4;
+    }
+    repeated CFVariableOverride cf_variable = 61 [(goby.field) = {
+        description: "Units and CF metadata for a field, added to (and overriding) its (dccl.field).udunits and (goby.field).cf options, e.g. for messages that cannot be recompiled. Written to NETCDF, and as the 'units' and 'standard_name' attributes in HDF5"
+        cfg { action: ADVANCED }
+    }];
+
+    repeated goby.CFVariable.Attribute netcdf_attribute = 62 [(goby.field) = {
+        description: "Global attribute of the NETCDF file, such as 'title', 'institution' or 'summary'"
+        cfg { action: ADVANCED }
+    }];
 }

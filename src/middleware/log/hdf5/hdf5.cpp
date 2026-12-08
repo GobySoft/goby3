@@ -1,4 +1,4 @@
-// Copyright 2016-2025:
+// Copyright 2016-2026:
 //   GobySoft, LLC (2013-)
 //   Community contributors (see AUTHORS file)
 // File authors:
@@ -29,31 +29,10 @@
 #include <boost/algorithm/string/split.hpp>            // for split
 #include <boost/algorithm/string/trim.hpp>             // for trim_copy_if
 
-#include <dccl/dynamic_protobuf_manager.h> // for DynamicProtob...
-
-#include "goby/exception.h"
-#include "goby/time/types.h" // for MicroTime
-#include "goby/util/dccl_compat.h"
 #include "goby/util/debug_logger.h"
 
 #include "hdf5.h"
 #include "hdf5_plugin.h" // for HDF5ProtobufE...
-
-size_t
-goby::middleware::hdf5::Channel::add_message(const goby::middleware::HDF5ProtobufEntry& entry)
-{
-    const std::string& msg_name = entry.msg->GetDescriptor()->full_name();
-    typedef std::map<std::string, MessageCollection>::iterator It;
-    auto it = entries.find(msg_name);
-    if (it == entries.end())
-    {
-        std::pair<It, bool> itpair =
-            entries.insert(std::make_pair(msg_name, MessageCollection(msg_name, this->group)));
-        it = itpair.first;
-    }
-    it->second.entries.insert(std::make_pair(time::MicroTime(entry.time).value(), entry));
-    return it->second.entries.size();
-}
 
 H5::Group& goby::middleware::hdf5::GroupFactory::fetch_group(const std::string& group_path)
 {
@@ -88,7 +67,8 @@ goby::middleware::hdf5::GroupFactory::GroupWrapper::fetch_group(std::deque<std::
 
 goby::middleware::hdf5::Writer::Writer(const std::string& output_file, bool write_zero_length_dim,
                                        bool use_chunks, hsize_t chunk_length, bool use_compression,
-                                       int compression_level)
+                                       int compression_level, bool include_descriptors,
+                                       std::size_t max_buffer_bytes, log::cf::Resolver cf)
     : h5file_(output_file, H5F_ACC_TRUNC),
       group_factory_(h5file_),
       write_zero_length_dim_(write_zero_length_dim),
@@ -96,281 +76,106 @@ goby::middleware::hdf5::Writer::Writer(const std::string& output_file, bool writ
       chunk_length_(chunk_length),
       use_compression_(use_compression),
       compression_level_(compression_level),
-      final_write_(false)
+      cf_(std::move(cf)),
+      columns_(*this, include_descriptors, max_buffer_bytes, use_chunks ? chunk_length : 0)
 {
 }
 
-void goby::middleware::hdf5::Writer::add_entry(goby::middleware::HDF5ProtobufEntry entry)
+template <typename T>
+void goby::middleware::hdf5::Writer::write_field(const log::hierarchical::Column& column,
+                                                 const std::vector<T>& values,
+                                                 const T& default_value)
 {
-    if (final_write_)
-        throw(goby::Exception("add_entry() called after final_write = true"));
+    std::string group = column.collection.group;
+    for (const auto* parent : column.parents)
+        group += "/" + (parent->is_extension() ? parent->full_name() : parent->name());
 
-    boost::trim_if(entry.channel, boost::algorithm::is_space() || boost::algorithm::is_any_of("/"));
+    std::vector<hsize_t> hs(column.dims.begin(), column.dims.end());
+    const bool created = write_vector(group, column.field->name(), values, hs, default_value);
 
-    using It = std::map<std::string, goby::middleware::hdf5::Channel>::iterator;
-    auto it = channels_.find(entry.channel);
-    if (it == channels_.end())
+    if (column.field->cpp_type() == google::protobuf::FieldDescriptor::CPPTYPE_ENUM)
+        write_enum_attributes(group, column.field);
+
+    if (created)
     {
-        std::pair<It, bool> itpair = channels_.insert(
-            std::make_pair(entry.channel, goby::middleware::hdf5::Channel(entry.channel)));
-        it = itpair.first;
-    }
-
-    auto channel_size = it->second.add_message(entry);
-
-    if (use_chunks_ && channel_size >= chunk_length_)
-        write_channel_chunk_and_clear(it->second);
-}
-
-void goby::middleware::hdf5::Writer::write(bool final_write)
-{
-    if (final_write_)
-        throw(goby::Exception("write() called after final_write = true"));
-
-    final_write_ = final_write;
-    for (const auto& channel : channels_) write_channel(channel.second);
-}
-
-void goby::middleware::hdf5::Writer::write_channel(const goby::middleware::hdf5::Channel& channel)
-{
-    const auto& group = channel.group;
-    glog.is_verbose() && glog << "Writing HDF5 group: " << group << std::endl;
-
-    for (const auto& entry : channel.entries) write_message_collection(entry.second);
-}
-
-void goby::middleware::hdf5::Writer::write_channel_chunk_and_clear(
-    goby::middleware::hdf5::Channel& channel)
-{
-    const auto& group = channel.group;
-    glog.is_verbose() && glog << "Writing HDF5 group: " << group << std::endl;
-    for (auto& entry : channel.entries)
-    {
-        if (entry.second.entries.size() >= chunk_length_)
+        auto path = column.parents;
+        path.push_back(column.field);
+        const auto& cf = cf_.variable(column.desc, path);
+        if (!cf.units.empty() || !cf.standard_name.empty())
         {
-            write_message_collection(entry.second);
-            entry.second.entries.clear();
+            H5::DataSet dataset =
+                group_factory_.fetch_group(group).openDataSet(column.field->name());
+            write_string_attribute(dataset, "units", cf.units);
+            write_string_attribute(dataset, "standard_name", cf.standard_name);
         }
     }
 }
 
-void goby::middleware::hdf5::Writer::write_message_collection(
-    const goby::middleware::hdf5::MessageCollection& message_collection)
+void goby::middleware::hdf5::Writer::write_string_attribute(H5::DataSet& dataset,
+                                                            const std::string& name,
+                                                            const std::string& value)
 {
-    const auto& group = message_collection.group;
-    glog.is_verbose() && glog << "Writing HDF5 group: " << group << std::endl;
-    write_time(group, message_collection);
-    write_scheme(group, message_collection);
-
-    auto write_field = [&, this](const google::protobuf::FieldDescriptor* field_desc) {
-        std::vector<const google::protobuf::Message*> messages;
-        for (const auto& entry : message_collection.entries)
-        { messages.push_back(entry.second.msg.get()); }
-        std::vector<hsize_t> hs;
-        hs.push_back(messages.size());
-        write_field_selector(group, field_desc, messages, hs);
-    };
-
-    const google::protobuf::Descriptor* desc =
-        message_collection.entries.begin()->second.msg->GetDescriptor();
-    for (int i = 0, n = desc->field_count(); i < n; ++i)
-    {
-        const google::protobuf::FieldDescriptor* field_desc = desc->field(i);
-        write_field(field_desc);
-    }
-
-    std::vector<const google::protobuf::FieldDescriptor*> extensions;
-    google::protobuf::DescriptorPool::generated_pool()->FindAllExtensions(desc, &extensions);
-
-#ifdef DCCL_VERSION_4_1_OR_NEWER
-    dccl::DynamicProtobufManager::user_descriptor_pool_call(
-        &google::protobuf::DescriptorPool::FindAllExtensions, desc, &extensions);
-#else
-    dccl::DynamicProtobufManager::user_descriptor_pool().FindAllExtensions(desc, &extensions);
-#endif
-
-    for (auto field_desc : extensions) { write_field(field_desc); }
+    if (value.empty() || dataset.attrExists(name))
+        return;
+    H5::StrType type(H5::PredType::C_S1, value.size() + 1);
+    H5::Attribute attribute = dataset.createAttribute(name, type, H5::DataSpace(H5S_SCALAR));
+    attribute.write(type, value);
 }
 
-void goby::middleware::hdf5::Writer::write_embedded_message(
-    const std::string& group, const google::protobuf::FieldDescriptor* field_desc,
-    const std::vector<const google::protobuf::Message*> messages, std::vector<hsize_t>& hs)
+void goby::middleware::hdf5::Writer::write_column(const log::hierarchical::Column& column,
+                                                  const std::vector<std::int32_t>& values,
+                                                  const std::int32_t& default_value)
 {
-    const google::protobuf::Descriptor* sub_desc = field_desc->message_type();
-    if (field_desc->is_repeated())
-    {
-        int max_field_size = 0;
-        for (auto message : messages)
-        {
-            if (message)
-            {
-                const google::protobuf::Reflection* refl = message->GetReflection();
-                int field_size = refl->FieldSize(*message, field_desc);
-                if (field_size > max_field_size)
-                    max_field_size = field_size;
-            }
-        }
-
-        hs.push_back(max_field_size);
-
-        auto write_field = [&, this](const google::protobuf::FieldDescriptor* sub_field_desc) {
-            std::vector<const google::protobuf::Message*> sub_messages(
-                messages.size() * max_field_size, (const google::protobuf::Message*)nullptr);
-
-            bool has_submessages = false;
-            for (unsigned i = 0, n = messages.size(); i < n; ++i)
-            {
-                if (messages[i])
-                {
-                    const google::protobuf::Reflection* refl = messages[i]->GetReflection();
-                    int field_size = refl->FieldSize(*messages[i], field_desc);
-
-                    for (int j = 0; j < field_size; ++j)
-                    {
-                        const google::protobuf::Message& sub_msg =
-                            refl->GetRepeatedMessage(*messages[i], field_desc, j);
-                        sub_messages[i * max_field_size + j] = &sub_msg;
-                    }
-                    has_submessages = true;
-                }
-            }
-
-            if (has_submessages) // don't recurse unless one or more message requires it
-                write_field_selector(
-                    group + "/" +
-                        (field_desc->is_extension() ? field_desc->full_name() : field_desc->name()),
-                    sub_field_desc, sub_messages, hs);
-        };
-
-        for (int i = 0, n = sub_desc->field_count(); i < n; ++i)
-        {
-            const google::protobuf::FieldDescriptor* sub_field_desc = sub_desc->field(i);
-            write_field(sub_field_desc);
-        }
-
-        std::vector<const google::protobuf::FieldDescriptor*> extensions;
-        google::protobuf::DescriptorPool::generated_pool()->FindAllExtensions(sub_desc,
-                                                                              &extensions);
-#ifdef DCCL_VERSION_4_1_OR_NEWER
-        dccl::DynamicProtobufManager::user_descriptor_pool_call(
-            &google::protobuf::DescriptorPool::FindAllExtensions, sub_desc, &extensions);
-#else
-        dccl::DynamicProtobufManager::user_descriptor_pool().FindAllExtensions(sub_desc,
-                                                                               &extensions);
-
-#endif
-        for (auto sub_field_desc : extensions) { write_field(sub_field_desc); }
-
-        hs.pop_back();
-    }
-    else
-    {
-        auto write_field = [&, this](const google::protobuf::FieldDescriptor* sub_field_desc) {
-            std::vector<const google::protobuf::Message*> sub_messages;
-
-            bool has_submessages = false;
-
-            for (auto message : messages)
-            {
-                if (message)
-                {
-                    const google::protobuf::Reflection* refl = message->GetReflection();
-                    const google::protobuf::Message& sub_msg =
-                        refl->GetMessage(*message, field_desc);
-                    sub_messages.push_back(&sub_msg);
-                    has_submessages = true;
-                }
-                else
-                {
-                    sub_messages.push_back(nullptr);
-                }
-            }
-
-            if (has_submessages)
-                write_field_selector(
-                    group + "/" +
-                        (field_desc->is_extension() ? field_desc->full_name() : field_desc->name()),
-                    sub_field_desc, sub_messages, hs);
-        };
-
-        for (int i = 0, n = sub_desc->field_count(); i < n; ++i)
-        {
-            const google::protobuf::FieldDescriptor* sub_field_desc = sub_desc->field(i);
-            write_field(sub_field_desc);
-        }
-
-        std::vector<const google::protobuf::FieldDescriptor*> extensions;
-        google::protobuf::DescriptorPool::generated_pool()->FindAllExtensions(sub_desc,
-                                                                              &extensions);
-#ifdef DCCL_VERSION_4_1_OR_NEWER
-        dccl::DynamicProtobufManager::user_descriptor_pool_call(
-            &google::protobuf::DescriptorPool::FindAllExtensions, sub_desc, &extensions);
-#else
-        dccl::DynamicProtobufManager::user_descriptor_pool().FindAllExtensions(sub_desc,
-                                                                               &extensions);
-#endif
-        for (auto sub_field_desc : extensions) { write_field(sub_field_desc); }
-    }
+    write_field(column, values, default_value);
 }
 
-void goby::middleware::hdf5::Writer::write_field_selector(
-    const std::string& group, const google::protobuf::FieldDescriptor* field_desc,
-    const std::vector<const google::protobuf::Message*>& messages, std::vector<hsize_t>& hs)
+void goby::middleware::hdf5::Writer::write_column(const log::hierarchical::Column& column,
+                                                  const std::vector<std::int64_t>& values,
+                                                  const std::int64_t& default_value)
 {
-    glog.is_debug1() && glog << "Writing HDF5 group: " << group << std::endl;
-    glog.is_debug1() && glog << "Writing field \"" << field_desc->name()
-                             << "\" (size: " << dim_str(hs) << ")" << std::endl;
+    write_field(column, values, default_value);
+}
 
-    switch (field_desc->cpp_type())
-    {
-        case google::protobuf::FieldDescriptor::CPPTYPE_MESSAGE:
-            if (field_desc->message_type()->full_name() == "google.protobuf.FileDescriptorProto")
-                glog.is_debug1() && glog << "Omitting google.protobuf.FileDescriptorProto"
-                                         << std::endl;
-            else
-                write_embedded_message(group, field_desc, messages, hs);
-            break;
+void goby::middleware::hdf5::Writer::write_column(const log::hierarchical::Column& column,
+                                                  const std::vector<std::uint32_t>& values,
+                                                  const std::uint32_t& default_value)
+{
+    write_field(column, values, default_value);
+}
 
-        case google::protobuf::FieldDescriptor::CPPTYPE_ENUM:
-        {
-            // google uses int for the enum value type, we'll assume that's an int32 here
-            write_field<std::int32_t>(group, field_desc, messages, hs);
-            write_enum_attributes(group, field_desc);
-            break;
-        }
+void goby::middleware::hdf5::Writer::write_column(const log::hierarchical::Column& column,
+                                                  const std::vector<std::uint64_t>& values,
+                                                  const std::uint64_t& default_value)
+{
+    write_field(column, values, default_value);
+}
 
-        case google::protobuf::FieldDescriptor::CPPTYPE_INT32:
-            write_field<std::int32_t>(group, field_desc, messages, hs);
-            break;
+void goby::middleware::hdf5::Writer::write_column(const log::hierarchical::Column& column,
+                                                  const std::vector<float>& values,
+                                                  const float& default_value)
+{
+    write_field(column, values, default_value);
+}
 
-        case google::protobuf::FieldDescriptor::CPPTYPE_INT64:
-            write_field<std::int64_t>(group, field_desc, messages, hs);
-            break;
+void goby::middleware::hdf5::Writer::write_column(const log::hierarchical::Column& column,
+                                                  const std::vector<double>& values,
+                                                  const double& default_value)
+{
+    write_field(column, values, default_value);
+}
 
-        case google::protobuf::FieldDescriptor::CPPTYPE_UINT32:
-            write_field<std::uint32_t>(group, field_desc, messages, hs);
-            break;
+void goby::middleware::hdf5::Writer::write_column(const log::hierarchical::Column& column,
+                                                  const std::vector<unsigned char>& values,
+                                                  const unsigned char& default_value)
+{
+    write_field(column, values, default_value);
+}
 
-        case google::protobuf::FieldDescriptor::CPPTYPE_UINT64:
-            write_field<std::uint64_t>(group, field_desc, messages, hs);
-            break;
-
-        case google::protobuf::FieldDescriptor::CPPTYPE_BOOL:
-            write_field<unsigned char>(group, field_desc, messages, hs);
-            break;
-
-        case google::protobuf::FieldDescriptor::CPPTYPE_STRING:
-            write_field<std::string>(group, field_desc, messages, hs);
-            break;
-
-        case google::protobuf::FieldDescriptor::CPPTYPE_FLOAT:
-            write_field<float>(group, field_desc, messages, hs);
-            break;
-
-        case google::protobuf::FieldDescriptor::CPPTYPE_DOUBLE:
-            write_field<double>(group, field_desc, messages, hs);
-            break;
-    }
+void goby::middleware::hdf5::Writer::write_column(const log::hierarchical::Column& column,
+                                                  const std::vector<std::string>& values,
+                                                  const std::string& default_value)
+{
+    write_field(column, values, default_value);
 }
 
 void goby::middleware::hdf5::Writer::write_enum_attributes(
@@ -417,18 +222,17 @@ void goby::middleware::hdf5::Writer::write_enum_attributes(
     }
 }
 
-void goby::middleware::hdf5::Writer::write_time(
-    const std::string& group, const goby::middleware::hdf5::MessageCollection& message_collection)
+void goby::middleware::hdf5::Writer::write_rows(const MessageCollection& collection,
+                                                const std::vector<std::uint64_t>& utime,
+                                                const std::vector<int>& scheme)
 {
-    glog.is_debug1() && glog << "Writing time (size: " << message_collection.entries.size() << ")"
+    const auto& group = collection.group;
+    glog.is_debug1() && glog << "Writing time and scheme (size: " << utime.size() << ")"
                              << std::endl;
 
-    std::vector<std::uint64_t> utime(message_collection.entries.size(), 0);
-    std::vector<double> datenum(message_collection.entries.size(), 0);
-    int i = 0;
-    for (const auto& entry : message_collection.entries)
+    std::vector<double> datenum(utime.size(), 0);
+    for (std::size_t i = 0, n = utime.size(); i < n; ++i)
     {
-        utime[i] = entry.first;
         // datenum(1970, 1, 1, 0, 0, 0)
         const double datenum_unix_epoch = 719529;
         const double seconds_in_day = 86400;
@@ -436,35 +240,21 @@ void goby::middleware::hdf5::Writer::write_time(
         std::uint64_t utime_frac = utime[i] - utime_sec * 1000000;
         datenum[i] = datenum_unix_epoch + static_cast<double>(utime_sec) / seconds_in_day +
                      static_cast<double>(utime_frac) / 1000000 / seconds_in_day;
-        ++i;
     }
 
     std::vector<hsize_t> hs;
-    hs.push_back(message_collection.entries.size());
-    write_vector(group, "_utime_", utime, hs, (std::uint64_t)0);
-    write_vector(group, "_datenum_", datenum, hs, (double)0);
-}
-
-void goby::middleware::hdf5::Writer::write_scheme(
-    const std::string& group, const goby::middleware::hdf5::MessageCollection& message_collection)
-{
-    glog.is_debug1() && glog << "Writing scheme (size: " << message_collection.entries.size() << ")"
-                             << std::endl;
-
-    std::vector<int> scheme(message_collection.entries.size(), 0);
-    int i = 0;
-    for (const auto& entry : message_collection.entries)
+    hs.push_back(utime.size());
+    if (write_vector(group, "_utime_", utime, hs, (std::uint64_t)0))
     {
-        scheme[i] = entry.second.scheme;
-        ++i;
+        H5::DataSet dataset = group_factory_.fetch_group(group).openDataSet("_utime_");
+        write_string_attribute(dataset, "units",
+                               std::string("microseconds since ") + log::cf::unix_epoch);
     }
-
-    std::vector<hsize_t> hs;
-    hs.push_back(message_collection.entries.size());
+    write_vector(group, "_datenum_", datenum, hs, (double)0);
     write_vector(group, "_scheme_", scheme, hs, (int)0);
 }
 
-void goby::middleware::hdf5::Writer::write_vector(const std::string& group,
+bool goby::middleware::hdf5::Writer::write_vector(const std::string& group,
                                                   const std::string& dataset_name,
                                                   const std::vector<std::string>& data,
                                                   const std::vector<hsize_t>& hs_outer,
@@ -499,32 +289,20 @@ void goby::middleware::hdf5::Writer::write_vector(const std::string& group,
     bool ds_exists = grp.exists(dataset_name);
     if (!ds_exists)
     {
-        if (use_chunks_ && !final_write_)
+        if (!columns_.final_write())
         {
             // all dimensions may change
             for (auto& m : maxhs) m = H5S_UNLIMITED;
 
             auto chunkhs = hs;
-            // message dimension
-            chunkhs.front() = chunk_length_;
-
-            // string width dimension
-            constexpr hsize_t str_chunk_size = 256;
-            chunkhs.back() = str_chunk_size;
-
-            // set all chunk dimensions to at least 1
-            for (auto& s : chunkhs)
-            {
-                if (s == 0)
-                    s = 1;
-            }
+            set_chunk_dimensions(chunkhs, sizeof(char));
             glog.is_debug2() && glog << "Setting chunks to " << dim_str(chunkhs) << std::endl;
 
             prop.setChunk(chunkhs.size(), chunkhs.data());
             prop.setFillValue(H5::PredType::NATIVE_CHAR, &fill_value);
 
             // can only compress with chunks
-            if (use_compression_)
+            if (use_compression_ && use_chunks_)
                 prop.setDeflate(compression_level_);
         }
     }
@@ -591,4 +369,5 @@ void goby::middleware::hdf5::Writer::write_vector(const std::string& group,
         const H5std_string& strbuf(default_value);
         att.write(att_datatype, strbuf);
     }
+    return !ds_exists;
 }

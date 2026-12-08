@@ -1,0 +1,27 @@
+syntax = "proto2";
+import "google/protobuf/descriptor.proto";
+
+package goby.test.middleware.hdf5.protobuf;
+
+message Inner
+{
+    repeated int32 value = 1;
+    optional string label = 2;
+    repeated string tag = 3;
+}
+
+message Holder
+{
+    repeated google.protobuf.FileDescriptorProto file = 1;
+    optional int32 x = 2;
+}
+
+message Outer
+{
+    optional int32 n = 1;
+    repeated Inner inner = 2;
+    optional bytes data = 3;
+    optional google.protobuf.FileDescriptorProto file = 4;
+    repeated google.protobuf.DescriptorProto desc = 5;
+    optional Holder holder = 6;
+}

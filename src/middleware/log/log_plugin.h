@@ -1,4 +1,4 @@
-// Copyright 2016-2025:
+// Copyright 2016-2026:
 //   GobySoft, LLC (2013-)
 //   Community contributors (see AUTHORS file)
 // File authors:
@@ -43,8 +43,19 @@ class LogPlugin
     LogPlugin() {}
     virtual ~LogPlugin() {}
 
-    virtual void register_write_hooks(std::ofstream& out_log_file) = 0;
-    virtual void register_read_hooks(const std::ifstream& in_log_file) = 0;
+    /// \brief Register the hooks for writing out_log_file in ctx. A plugin may be registered with several contexts.
+    virtual void register_write_hooks(std::ofstream& out_log_file, LogContext& ctx) = 0;
+    /// \brief Register the hooks for reading in_log_file in ctx. A plugin may be registered with several contexts.
+    virtual void register_read_hooks(const std::ifstream& in_log_file, LogContext& ctx) = 0;
+
+    void register_write_hooks(std::ofstream& out_log_file)
+    {
+        register_write_hooks(out_log_file, LogContext::default_context());
+    }
+    void register_read_hooks(const std::ifstream& in_log_file)
+    {
+        register_read_hooks(in_log_file, LogContext::default_context());
+    }
 
     virtual std::string debug_text_message(LogEntry& log_entry)
     {

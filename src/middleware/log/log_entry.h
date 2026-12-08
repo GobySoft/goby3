@@ -1,4 +1,4 @@
-// Copyright 2017-2021:
+// Copyright 2017-2026:
 //   GobySoft, LLC (2013-)
 //   Community contributors (see AUTHORS file)
 // File authors:
@@ -33,6 +33,7 @@
 #include <map>             // for map
 #include <stdexcept>       // for runtime_error
 #include <string>          // for string, allocator, operator+, ope...
+#include <unordered_map>   // for unordered_map
 #include <utility>         // for move
 #include <vector>          // for vector
 
@@ -96,6 +97,8 @@ inline bool operator<(const LogFilter& a, const LogFilter& b)
 //inline bool operator==(const LogFilter& a, const LogFilter& b)
 //{ return a.scheme == b.scheme && a.group == b.group && a.type == b.type; }
 
+class LogContext;
+
 class LogEntry
 {
   public:
@@ -111,15 +114,14 @@ class LogEntry
 
     static constexpr int version_bytes_{4};
     static constexpr int compiled_current_version{3};
-    static int current_version_;
-    // "invalid_version" until version is read or written
-    static uint<version_bytes_>::type version_;
-    static constexpr decltype(version_) invalid_version{0};
+    static constexpr uint<version_bytes_>::type invalid_version{0};
 
-    static std::map<int, std::function<void(const std::string& type)>> new_type_hook;
-    static std::map<int, std::function<void(const Group& group)>> new_group_hook;
-
-    static std::map<LogFilter, std::function<void(const std::vector<unsigned char>& data)>>
+    // aliases for the members of LogContext::default_context()
+    static int& current_version_;
+    static uint<version_bytes_>::type& version_;
+    static std::map<int, std::function<void(const std::string& type)>>& new_type_hook;
+    static std::map<int, std::function<void(const Group& group)>>& new_group_hook;
+    static std::map<LogFilter, std::function<void(const std::vector<unsigned char>& data)>>&
         filter_hook;
 
   public:
@@ -134,16 +136,21 @@ class LogEntry
     }
 
     LogEntry() : group_("") {}
-    void parse_version(std::istream* s);
-    void parse(std::istream* s);
 
-    // used by the unit tests to override version numbers
-    static void set_current_version(decltype(version_) version) { current_version_ = version; }
+    // The overloads without a LogContext use LogContext::default_context()
+    void parse_version(std::istream* s);
+    void parse_version(std::istream* s, LogContext& ctx);
+    void parse(std::istream* s);
+    void parse(std::istream* s, LogContext& ctx);
 
     // [GBY3][size: 4][scheme: 2][group: 2][type: 2][timestamp: 8][data][crc32: 4]
     // if scheme == 0xFFFF what follows is not data, but the string value for the group index
-    // if scheme == 0xFFFE what follows is not data, but the string value for the group index
+    // if scheme == 0xFFFE what follows is not data, but the string value for the type index
     void serialize(std::ostream* s) const;
+    void serialize(std::ostream* s, LogContext& ctx) const;
+
+    static void set_current_version(uint<version_bytes_>::type version);
+    static void reset();
 
     const std::vector<unsigned char>& data() const { return data_; }
     int scheme() const { return scheme_; }
@@ -151,22 +158,8 @@ class LogEntry
     const Group& group() const { return group_; }
     const goby::time::SystemClock::time_point& timestamp() const { return timestamp_; }
 
-    static void reset()
-    {
-        groups_.clear();
-        types_.clear();
-        new_type_hook.clear();
-        new_group_hook.clear();
-        filter_hook.clear();
-
-        group_index_ = 1;
-        type_index_ = 1;
-        version_ = invalid_version;
-        current_version_ = compiled_current_version;
-    }
-
   private:
-    void _serialize(std::ostream* s, uint<scheme_bytes_>::type scheme,
+    void _serialize(std::ostream* s, const LogContext& ctx, uint<scheme_bytes_>::type scheme,
                     uint<group_bytes_>::type group_index, uint<type_bytes_>::type type_index,
                     const char* data, int data_size) const;
 
@@ -211,15 +204,67 @@ class LogEntry
     DynamicGroup group_;
     goby::time::SystemClock::time_point timestamp_;
 
-    // map (scheme -> map (group_name -> group_index)
-    static std::map<int, boost::bimap<std::string, uint<group_bytes_>::type>> groups_;
-    static uint<group_bytes_>::type group_index_;
-
-    // map (scheme -> map (group_name -> group_index)
-    static std::map<int, boost::bimap<std::string, uint<type_bytes_>::type>> types_;
-    static uint<type_bytes_>::type type_index_;
-
     const std::string magic_{"GBY3"};
+};
+
+/// \brief The state of one .goby file being written or read: its version, group and type indexes, and hooks.
+///
+/// Use a separate LogContext for each file open at the same time. Not copyable or movable, as hooks may hold a reference to it.
+class LogContext
+{
+  public:
+    LogContext() = default;
+    LogContext(const LogContext&) = delete;
+    LogContext& operator=(const LogContext&) = delete;
+
+    /// \brief The context used by the LogEntry and LogPlugin calls that are not given one
+    static LogContext& default_context();
+
+    /// \brief Clear the indexes, version and hooks, ready for a new file
+    void reset();
+
+    /// \brief Use this version rather than LogEntry::compiled_current_version (for testing older file versions)
+    void set_current_version(uint<LogEntry::version_bytes_>::type version)
+    {
+        current_version_ = version;
+    }
+
+    /// \brief Version of the file, or LogEntry::invalid_version until it is read or written
+    uint<LogEntry::version_bytes_>::type version() const { return version_; }
+
+    /// \brief Timestamp of the entry being written, for the entries (e.g. descriptors) its write hooks add before it
+    goby::time::SystemClock::time_point writing_timestamp() const { return writing_timestamp_; }
+
+    std::map<int, std::function<void(const std::string& type)>> new_type_hook;
+    std::map<int, std::function<void(const Group& group)>> new_group_hook;
+    std::map<LogFilter, std::function<void(const std::vector<unsigned char>& data)>> filter_hook;
+
+  private:
+    friend class LogEntry;
+
+    // map (scheme -> map (group_name -> group_index)
+    std::map<int, boost::bimap<std::string, uint<LogEntry::group_bytes_>::type>> groups_;
+    uint<LogEntry::group_bytes_>::type group_index_{1};
+
+    // map (scheme -> map (type_name -> type_index)
+    std::map<int, boost::bimap<std::string, uint<LogEntry::type_bytes_>::type>> types_;
+    uint<LogEntry::type_bytes_>::type type_index_{1};
+
+    uint<LogEntry::version_bytes_>::type version_{LogEntry::invalid_version};
+    int current_version_{LogEntry::compiled_current_version};
+    goby::time::SystemClock::time_point writing_timestamp_;
+
+    // names and filter of each (scheme, group index, type index) read
+    struct ReadIndex
+    {
+        std::string group;
+        std::string type;
+        bool group_found;
+        bool type_found;
+        bool filtered;
+    };
+    std::unordered_map<std::uint64_t, ReadIndex> read_indexes_;
+    std::size_t read_indexes_filter_count_{0};
 };
 
 } // namespace log

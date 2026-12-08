@@ -16,9 +16,9 @@ message CoronerConfig
     repeated string expected_name = 10;
 
     optional float request_interval = 20
-        [default = 10, (dccl.field).units.base_dimensions = "T"];
+        [default = 10, (dccl.field).udunits = "s"];
     optional float response_timeout = 21
-        [default = 5, (dccl.field).units.base_dimensions = "T"];
+        [default = 5, (dccl.field).udunits = "s"];
 
     optional bool auto_add_new_apps = 22 [default = false];
 

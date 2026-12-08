@@ -47,7 +47,7 @@ message MACConfig
     }
     optional MACRefTime ref_time_type = 5 [default = REFERENCE_START_OF_DAY];
     optional int32 fixed_ref_time = 6 [
-        (dccl.field).units = {base_dimensions: "T"},
+        (dccl.field).udunits = "s",
         (goby.field).description =
             "Seconds since UNIX 1970-01-01T00:00:00 to use as reference time "
             "if ref_time_type == REFERENCE_FIXED"

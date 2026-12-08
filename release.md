@@ -1,10 +1,115 @@
 # Goby Release Notes (Major version 3)
 
-## Version 3.7.1
+## Version 3.9.0
+
+### Middleware
+
+- The shared libraries' SONAME is now `3.9` (`libgoby.so.3.9`; Debian packages `libgoby3.9`, `libgoby-moos3.9`, `libgoby-zenoh3.9`), as `goby_playback`'s configuration in `libgoby_zeromq` changed: programs built against 3.8 need a rebuild ([#542](https://github.com/GobySoft/goby3/pull/542)).
+- A `goby_logger` rule's `omit_field` removes fields (dotted paths, e.g. `pose.pitch`) from the PROTOBUF and DCCL messages it keeps: optional fields, and repeated fields without a `(dccl.field).min_repeat`; `goby log convert` applies it in the same way ([#547](https://github.com/GobySoft/goby3/pull/547)).
+- `goby_playback --shift_time` moves the times within the PROTOBUF and DCCL messages it publishes by the time from the start of the log to the start of playback, so that a log plays back as if it were recorded now. Times are the fields `goby log convert` writes as times (a unit of time and the CF standard name `time`, or a message's `time_field`), with `cf_variable` and `cf_message` for messages without those options. `group_map` publishes a recorded group on another group ([#543](https://github.com/GobySoft/goby3/pull/543)).
+
+### Liaison
+
+- The Map tab's Vehicles dialog shows or hides each vehicle and sets its trail, colour and symbol, and whether its label shows its age and it has a depth gauge (On, Off or Auto). Auto, the default, shows the age once a vehicle goes 10 s without a position and the gauge once it dives below 1 m; both thresholds are set in the dialog. This replaces the Show age and Show depth boxes; `show_age` and `show_depth` now start vehicles at On. Each browser keeps its view (layers, height, Follow, Trail, and the vehicles' styles and thresholds) across a reload, and Save profile saves it by name for any browser to choose under Profile ([#541](https://github.com/GobySoft/goby3/pull/541)).
+
+- The Map tab's controls are grouped into a toolbar (View, Tracks, Display, Charts), with configured actions and the route's buttons in a Commands bar below it, and Ruler, Expand and Full screen as buttons on the map ([#541](https://github.com/GobySoft/goby3/pull/541)).
+- The default NOAA depths and chart overlays draw depths in metres; `noaa_depth_units: FEET` returns them to feet. A WMS `tile_layer` can send further GetMap parameters with `wms { param { name value } }` ([#545](https://github.com/GobySoft/goby3/pull/545)).
+- The Map tab orders each vehicle's positions by their time (`NodeStatus.time`, the TPV `time`, or a source's `time` attribute): a position older than the vehicle's newest, as acomms delivers late, joins its track in place without moving the marker, and a repeat is dropped ([#546](https://github.com/GobySoft/goby3/pull/546)).
+- A polygon's label (an op box, a circle) now sits on its outline instead of at its centre, where it could be nearer other objects ([#541](https://github.com/GobySoft/goby3/pull/541)).
 
 ### Bugs
 
+- Fixed pAcommsHandler's `MOVE_LISTEN_DRIVER_TO_PRIMARY` never restarting the old primary driver after an `ACOMMS_DRIVER_RESET` (or driver failure), so the swapped-out modem stopped listening and a second swap could not bring it back ([#536](https://github.com/GobySoft/goby3/pull/536)).
+- Fixed a crash (SIGSEGV) when a UDPM portal was destroyed while still receiving datagrams ([#540](https://github.com/GobySoft/goby3/pull/540)).
+- Fixed `goby_playback` publishing an entry it could not read (bad CRC, or cut short at the end of the file) as a message of the previous entry's group and type; such entries are now skipped. Fixed it never starting when `start_from_offset` was beyond the end of the log ([#542](https://github.com/GobySoft/goby3/pull/542)).
+- `goby_playback` no longer plays back terminate, health and logger requests, which the applications receiving the playback would act on. `omit_group_regex` (default `goby::(terminate|health|logger)::request`) sets the groups left out; an empty string plays back everything. `omit_type_filter` likewise leaves out types by scheme and regex ([#542](https://github.com/GobySoft/goby3/pull/542)).
 - Fixed the JANUS driver dropping broadcast packets, and its automatic ACK answering packets addressed to other nodes ([#483](https://github.com/GobySoft/goby3/pull/483)).
+
+## Version 3.8.1
+
+### Build
+
+- The release packages for 3.8.0 were never uploaded to packages.gobysoft.org: the ABI check on the release tag compared 3.8.0 with itself and timed out. 3.8.1 has the same code as 3.8.0 and is the first 3.8 release published there ([#535](https://github.com/GobySoft/goby3/pull/535)).
+
+## Version 3.8.0
+
+### Middleware
+
+- The shared libraries' SONAME is now `MAJOR.MINOR` (`libgoby.so.3.8`, was `libgoby.so.30` throughout 3.x) and the Debian library packages are renamed to match (`libgoby3.8`, `libgoby-moos3.8`, `libgoby-zenoh3.8`). A frontseat driver or MOOS gateway plugin given by file name needs the new suffix ([#468](https://github.com/GobySoft/goby3/issues/468)).
+
+- The UDPM portal requests a 1 MiB socket receive buffer, so a receiver that falls briefly behind no longer drops packets of a large message (or the messages after it); `receive_buffer_bytes` sets the size (0 for the OS default), up to Linux's `net.core.rmem_max` ([#508](https://github.com/GobySoft/goby3/pull/508)).
+- Send DCCL metadata on intervehicle subscriptions only until the portal has loaded the type, rather than on every (re-)subscription; a portal that lacks it (e.g. after a restart) requests it, and the forwarder resends its current subscriptions with it ([#519](https://github.com/GobySoft/goby3/pull/519)).
+- `goby::middleware::log::LogContext` holds the state of one `.goby` file (indexes, version and hooks), so a process can write or read several logs at once: `LogEntry::serialize`/`parse` and `LogPlugin::register_write_hooks`/`register_read_hooks` take a context. Calls without one use `LogContext::default_context()` and behave as before; a `LogPlugin` subclass now overrides the overloads that take a `LogContext&` ([#514](https://github.com/GobySoft/goby3/pull/514)).
+- `goby_logger` writes any number of secondary logs alongside the primary one, each with its own `type_regex` and `group_regex`, to `{platform}_{time}_{name}.goby` (`secondary_log`). `flush_interval` flushes a log to disk at least that often ([#516](https://github.com/GobySoft/goby3/pull/516)).
+- `LoggerRequest.log` names the logs a request acts on (`"primary"` or a `secondary_log` name; all logs if empty). `goby_logger` publishes `LoggerStatus` (each log's state, file, bytes and entries written) on `goby::logger::status` on every change and every `status_interval` seconds (default 10) ([#516](https://github.com/GobySoft/goby3/pull/516)).
+- `goby_logger` rules choose which messages each log keeps: `rule` (per log, and at the top level for the primary log) includes or omits messages by group and type, `when`/`unless` named `condition`s hold, optionally at no more than `max_frequency`; `default_action` covers the rest. A condition tests a field of a message (as in `goby test`) or whether a position is `inside` a polygon or circle. `LoggerStatus.entries_omitted` counts the messages dropped ([#518](https://github.com/GobySoft/goby3/pull/518)).
+- `goby::middleware::log::LogConditions` and `LogRules` (`goby/middleware/log/rules.h`) evaluate these conditions and rules for other tools ([#518](https://github.com/GobySoft/goby3/pull/518)).
+- `goby log convert` applies `goby_logger` style `condition`, `rule` and `default_action` (after the regexes), so a full log can be cut down offline to what a rule-based log would have kept ([#520](https://github.com/GobySoft/goby3/pull/520)).
+- `goby log convert --format GOBY` writes the selected entries to a new self-describing .goby file (default `<input>_subset.goby`) with their timestamps and data unchanged. `goby log convert` refuses to write over its input ([#520](https://github.com/GobySoft/goby3/pull/520)).
+- `goby log summary` lists entries, bytes, rate and time span per scheme, group and type of .goby files from the entry headers alone; `--format JSON` for JSON ([#520](https://github.com/GobySoft/goby3/pull/520)).
+- The descriptor entries a `LogPlugin` writes before an entry take that entry's timestamp (`LogContext::writing_timestamp()`) rather than the time of writing ([#520](https://github.com/GobySoft/goby3/pull/520)).
+- `goby log convert --format HDF5` leaves out Protobuf descriptors: fields whose type is from `google/protobuf/descriptor.proto` (such as the `FileDescriptorProto`s in intervehicle `Subscription` metadata, which were not written but were held in memory) and entries of these types. `--hdf5_include_descriptors` writes them ([#522](https://github.com/GobySoft/goby3/pull/522)).
+- `goby log convert --format HDF5` bounds the memory used to buffer messages: once its estimate passes `--hdf5_max_buffer_mb` (default 32), the message type holding the most is written out and its datasets are chunked; 0 holds every message as before. Chunks are now sized to their data (string chunks were always 256 characters wide), so files written with `--hdf5_chunk_length` are up to about half the size ([#522](https://github.com/GobySoft/goby3/pull/522)).
+- `(goby.field).cf` and `(goby.msg).cf` declare Climate and Forecast (CF) metadata for a field (`standard_name`, `long_name`, `positive`, `omit`, other attributes) and for a message type; `goby log convert` takes additions and overrides to these as `cf_variable` (which can also give the field's `udunits`) and `cf_message` ([#527](https://github.com/GobySoft/goby3/pull/527)).
+- `goby log convert --format HDF5` writes a `units` attribute from each field's `(dccl.field).udunits` or `cf_variable`, a `standard_name` attribute from its `(goby.field).cf`, and `units` on `_utime_` ([#527](https://github.com/GobySoft/goby3/pull/527)).
+- `goby log convert --format NETCDF` writes NetCDF-4 files that follow the CF conventions (default `<input>.nc`): a group for each Goby group and message type, with units, standard names and the other `(goby.field).cf` attributes on each variable, and CF trajectories for types that hold a latitude and longitude. `(goby.msg).cf.time_field` (or `cf_message`) uses a field of the message as the time coordinate in place of the time logged; `netcdf_attribute` adds global attributes, and `--netcdf_compression_level` and `--netcdf_max_buffer_mb` set compression and the memory bound. Needs the NetCDF C library (`enable_netcdf`) ([#531](https://github.com/GobySoft/goby3/pull/531)).
+- Goby's messages declare their units with `(dccl.field).udunits` (was `(dccl.field).units`), each in the unit it had, and `NodeStatus`, `CTDSample`, `LatLonPoint` and the gpsd messages declare CF standard names, so `goby log convert` writes them with units, standard names and trajectories ([#532](https://github.com/GobySoft/goby3/pull/532)).
+- **Breaking:** `field_with_units()` called without a type returns the SI unit for Goby's fields in degrees per second (now radians per second), rpm (radians per second) and `iridium_cep_radius` (m). Name the unit wanted as the template argument. Fields in degrees and Celsius are unchanged, as are setters, typed getters and the DCCL encoding; the DCCL hash of a message with a unit field changes ([#532](https://github.com/GobySoft/goby3/pull/532)).
+- `goby log convert` is faster: DEBUG_TEXT 1.4x to 2.4x, JSON about 1.2x, and a regex selection costs nothing per entry. `goby log summary` is about 1.9x faster ([#522](https://github.com/GobySoft/goby3/pull/522)).
+
+### Language bindings
+
+- Julia INTERTHREAD subscriptions each have a bounded queue: `Goby.subscribe(...; capacity, overflow)` with overflow `:block` (default), `:drop_oldest`, `:drop_newest` or `:error`. A full queue holds up only its own group's publishers, and `Goby.interthread_stats()` reports drops ([#485](https://github.com/GobySoft/goby3/issues/485)).
+- `interface.yml` may declare `interthread`: a Julia or Python application is then held to it, with `thread`, `scheme: NATIVE` for non-protobuf values, and (Julia) `capacity` and `overflow` ([#484](https://github.com/GobySoft/goby3/issues/484)).
+- An `interprocess` or `intermodule` entry may give `thread`: only that Julia task or Python thread may make the call ([#488](https://github.com/GobySoft/goby3/pull/488)).
+- The Julia generator no longer writes C++ for `interthread`, which Goby.jl carries between tasks ([#488](https://github.com/GobySoft/goby3/pull/488)).
+- INTERTHREAD in a Julia application run as a single task (`Goby.run(app)`) is now an error rather than silently undelivered ([#488](https://github.com/GobySoft/goby3/pull/488)).
+
+### Interface tools
+
+- `goby test run` prints each part of its report as it finishes when stdout is a terminal, with a line naming the run in progress; `--progress true|false` overrides ([#494](https://github.com/GobySoft/goby3/pull/494)).
+- `goby_clang_tool -gen -interthread-manifest` adds a Julia or Python application's declared interthread to its interface file, and draws each outer-layer call on the thread its `interface.yml` gives; `goby_add_julia_app()` and `goby_add_python_app()` write the manifest and pass it on. `goby interface` draws each task or thread and validates its subscriptions ([#484](https://github.com/GobySoft/goby3/issues/484)).
+
+### Acomms
+
+- The Iridium driver's `csq_timeout` sets how long it waits for a reply to `+CSQ` before resending it (default 15 s, as before) ([#505](https://github.com/GobySoft/goby3/pull/505)).
+
+### Liaison
+
+- Commander records `external_data` from when `goby_liaison` starts, once for every browser, so a message that arrived before the command was opened (such as a point sent from the Map tab) can be loaded, and two open browsers no longer record each message twice ([#501](https://github.com/GobySoft/goby3/pull/501)).
+- The Map tab's height can be dragged, and is remembered per browser. Expand fits the map to the window and Full screen fills the screen; `map_fill_window` starts the map fitted ([#491](https://github.com/GobySoft/goby3/pull/491)).
+- `goby_liaison` keeps the Map tab's positions from when it starts, so a page opened later shows earlier tracks and every browser shows the same; `history_seconds` sets how long track points are kept. The map's script is now `js/liaison_map.js` in the docroot ([#492](https://github.com/GobySoft/goby3/pull/492)).
+- The Map tab takes positions and list columns from any message through a `MAPPED` source's field paths, in lat/lon or local x/y. Each source has its own layer (e.g. Contacts), symbols follow the vehicle type, `style` rules set colour, symbol or hide vehicles, and uncertainty ellipses are drawn ([#495](https://github.com/GobySoft/goby3/pull/495)).
+- Added `goby.middleware.protobuf.map.Feature` on `goby::middleware::map::feature`: points, paths, circles, ellipses, rays and images, in lat/lon, x/y on the datum or relative to a vehicle, replaced by id and erased or expired. The Map tab draws them, and the `feature` and `grid` options draw configured ones and a local x/y grid; the cursor's x/y is shown with `app.geodesy` ([#496](https://github.com/GobySoft/goby3/pull/496)).
+- The Map tab's `action`s add buttons and right-click menu entries (on the map or a vehicle) that publish configured messages, with the point or vehicle clicked filled in as `$(LAT)`, `$(LON)`, `$(XPOS)`, `$(YPOS)` and `$(NAME)`; `confirm` asks first ([#498](https://github.com/GobySoft/goby3/pull/498)).
+- A Map action whose `value` uses `$(POINTS)` sends a route built by right-clicking the map (Add to route, Undo point, Clear route), each point written with the publish's `point` template and joined by `point_separator` ([#502](https://github.com/GobySoft/goby3/pull/502)).
+- The Map tab's Ruler measures range and true bearing (and x/y with `app.geodesy`) between points, vehicles it follows, and the nearest edge of a feature such as an op box ([#506](https://github.com/GobySoft/goby3/pull/506)).
+
+### Build
+
+- Goby requires DCCL 5.2 or newer, built with UDUNITS-2 and Boost Units (`libdccl5-dev dccl5-compiler`) ([#532](https://github.com/GobySoft/goby3/pull/532)).
+
+### Documentation
+
+- `-Ddoc_mathjax_relpath=` sets where the HTML documentation loads MathJax from, e.g. `/usr/share/javascript/mathjax` for offline docs; unset, Doxygen's default CDN is used ([#478](https://github.com/GobySoft/goby3/issues/478)).
+
+### Bugs
+
+- Fixed a position with a NaN latitude or longitude stopping the Liaison Map tab from updating; such positions are now ignored ([#481](https://github.com/GobySoft/goby3/issues/481)).
+- `goby_liaison` opens the tab a URL names (e.g. `http://host:port/map`) instead of always the first tab ([#490](https://github.com/GobySoft/goby3/pull/490)).
+- Fixed the Liaison Commander intermittently dropping a field's edit (most often when moving between fields with Tab): Wt handles a request's change events before its other events, so an edit that reached Liaison with another event (such as a timer's) was applied to the field after its change handler had run ([#500](https://github.com/GobySoft/goby3/pull/500), [#507](https://github.com/GobySoft/goby3/pull/507)).
+- Fixed the Liaison Commander's incoming messages (acks, expiries and `notify_subscribe` messages) being clipped to nothing in the bottom-left panel with Wt 4.13 ([#499](https://github.com/GobySoft/goby3/pull/499)).
+- Fixed a Julia task that subscribed twice to an INTERTHREAD group receiving each message twice per callback, and one full INTERTHREAD subscription stalling every other group ([#485](https://github.com/GobySoft/goby3/issues/485)).
+- Fixed a race at start-up in `goby_moos_gateway` plugins: a translator connected to MOOS while its constructor was still adding triggers; it now connects on its first `loop()` ([#510](https://github.com/GobySoft/goby3/pull/510)).
+- Fixed `goby::moos::MOOSTranslator`s built on several threads at once (as in `goby_moos_gateway`) racing on the shared algorithm table ([#511](https://github.com/GobySoft/goby3/pull/511)).
+- `goby_liaison` loads `load_shared_library` before starting its threads, fixing an occasional crash at start-up ([#512](https://github.com/GobySoft/goby3/pull/512)).
+- `goby log convert` exits non-zero and names the file when a conversion fails (for example, `goby_log_tool` is killed for running out of memory, which left a near-empty `.h5`); the other files of a `-j` batch are still converted ([#522](https://github.com/GobySoft/goby3/pull/522)).
+- Fixed `goby log convert` on Ubuntu 22.04 (Boost 1.74) skipping the first `PATH` directory when starting `goby_log_tool`, so it could run a different `goby_log_tool` than the one first on the `PATH` ([#522](https://github.com/GobySoft/goby3/pull/522)).
+- Fixed `goby log convert --format HDF5 --hdf5_chunk_length N` crashing when a message type's entry count is an exact multiple of N ([#522](https://github.com/GobySoft/goby3/pull/522)).
+- Fixed `goby log convert --format JSON` stopping at the first Protobuf message missing required fields; such messages are now written with the fields they have. An entry that cannot be parsed is written as a line with `_error_` (that line was built but never written), and an entry holding several DCCL messages is written as one line per message instead of stopping the conversion. Conditions in `goby_logger` rules also read messages missing required fields ([#522](https://github.com/GobySoft/goby3/pull/522)).
+- Fixed `goby log convert` (and `goby zeromq subscribe` and `goby test`) looping forever, allocating memory, on a PROTOBUF message whose bytes do not parse; it is now reported as a message that could not be parsed. An empty PROTOBUF message is now decoded as one message with no fields set, rather than skipped ([#520](https://github.com/GobySoft/goby3/pull/520)).
+- Fixed the Zenoh portal being destroyed while a Zenoh thread could still be running one of its subscriber callbacks, with libzenohc versions whose undeclare does not wait for them ([#517](https://github.com/GobySoft/goby3/pull/517)).
+- Fixed an I/O thread (serial, TCP, UDP, ...) missing interthread messages until its next socket event, which could leave it hanging at shutdown, and a race between line-based I/O threads starting together ([#530](https://github.com/GobySoft/goby3/pull/530)).
 
 ## Version 3.7.0
 

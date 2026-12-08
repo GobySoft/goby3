@@ -48,6 +48,7 @@
 #include "goby/exception.h"
 #include "goby/middleware/coroner/groups.h"
 #include "goby/middleware/log/dccl_log_plugin.h"
+#include "goby/middleware/log/field_condition.h"
 #include "goby/middleware/log/json_log_plugin.h"
 #include "goby/middleware/log/log_entry.h"
 #include "goby/middleware/log/protobuf_log_plugin.h"
@@ -211,52 +212,9 @@ inline std::uint32_t get_group_field(const google::protobuf::Message& msg,
 
 namespace detail
 {
-inline std::string json_scalar_to_string(const nlohmann::json& j)
-{
-    return j.is_string() ? j.get<std::string>() : j.dump();
-}
-
-inline bool json_is_numeric(const nlohmann::json& j, double& d)
-{
-    if (j.is_number())
-    {
-        d = j.get<double>();
-        return true;
-    }
-    if (j.is_string())
-    {
-        const std::string s = j.get<std::string>();
-        char* end = nullptr;
-        d = std::strtod(s.c_str(), &end);
-        return !s.empty() && end && *end == '\0';
-    }
-    return false;
-}
-
-/// Resolve a dotted path with optional [n] indices, e.g. "pos.lat" or "wp[0].id"
-inline const nlohmann::json* json_lookup(const nlohmann::json& root, const std::string& path)
-{
-    static const std::regex token_regex("([^.\\[\\]]+)|\\[([0-9]+)\\]");
-    const nlohmann::json* cur = &root;
-    for (auto it = std::sregex_iterator(path.begin(), path.end(), token_regex);
-         it != std::sregex_iterator(); ++it)
-    {
-        if ((*it)[1].matched)
-        {
-            if (!cur->is_object() || !cur->contains((*it)[1].str()))
-                return nullptr;
-            cur = &(*cur)[(*it)[1].str()];
-        }
-        else
-        {
-            const auto idx = std::stoul((*it)[2].str());
-            if (!cur->is_array() || idx >= cur->size())
-                return nullptr;
-            cur = &(*cur)[idx];
-        }
-    }
-    return cur;
-}
+using log::field_condition::json_is_numeric;
+using log::field_condition::json_lookup;
+using log::field_condition::json_scalar_to_string;
 
 /// Every value in `expected` must be present and equal in `actual`
 inline bool json_subset(const nlohmann::json& expected, const nlohmann::json& actual,
@@ -295,51 +253,7 @@ inline bool json_subset(const nlohmann::json& expected, const nlohmann::json& ac
 inline bool evaluate_condition(const protobuf::PubSubTestCondition& cond, const nlohmann::json& msg,
                                std::string& why)
 {
-    using Op = protobuf::PubSubTestCondition;
-    const nlohmann::json* value = json_lookup(msg, cond.field());
-
-    if (cond.op() == Op::EXISTS || cond.op() == Op::ABSENT)
-    {
-        const bool exists = value != nullptr;
-        if (exists != (cond.op() == Op::EXISTS))
-            why = cond.field() + (exists ? ": present" : ": absent");
-        return exists == (cond.op() == Op::EXISTS);
-    }
-
-    if (!value)
-    {
-        why = cond.field() + ": absent";
-        return false;
-    }
-
-    const std::string actual = json_scalar_to_string(*value);
-    bool ok = false;
-    switch (cond.op())
-    {
-        case Op::REGEX: ok = std::regex_match(actual, std::regex(cond.value())); break;
-        case Op::EXISTS:
-        case Op::ABSENT: break;
-        default:
-        {
-            double a, b;
-            const bool numeric =
-                json_is_numeric(*value, a) && json_is_numeric(nlohmann::json(cond.value()), b);
-            const int cmp = numeric ? (a < b ? -1 : (a > b ? 1 : 0)) : actual.compare(cond.value());
-            switch (cond.op())
-            {
-                case Op::EQ: ok = cmp == 0; break;
-                case Op::NE: ok = cmp != 0; break;
-                case Op::LT: ok = cmp < 0; break;
-                case Op::LE: ok = cmp <= 0; break;
-                case Op::GT: ok = cmp > 0; break;
-                case Op::GE: ok = cmp >= 0; break;
-                default: break;
-            }
-        }
-    }
-    if (!ok)
-        why = cond.field() + " " + Op::Op_Name(cond.op()) + " " + cond.value() + ": got " + actual;
-    return ok;
+    return log::field_condition::evaluate(cond, msg, why);
 }
 
 /// Every field set in `expected` must equal its counterpart in `actual`
@@ -960,48 +874,9 @@ class PubSubTestValidator
     void check_field_path(const std::string& loc, const std::string& path,
                           const google::protobuf::Descriptor* desc)
     {
-        static const std::regex token_regex("([^.\\[\\]]+)|\\[([0-9]+)\\]");
-        const google::protobuf::FieldDescriptor* field = nullptr;
-        bool indexed = false;
-        for (auto it = std::sregex_iterator(path.begin(), path.end(), token_regex);
-             it != std::sregex_iterator(); ++it)
-        {
-            if ((*it)[1].matched)
-            {
-                if (field && field->is_repeated() && !indexed)
-                {
-                    add(loc, "'" + field->name() + "' is repeated; index it, e.g. '" +
-                                 field->name() + "[0]'");
-                    return;
-                }
-                if (field)
-                {
-                    if (field->cpp_type() != google::protobuf::FieldDescriptor::CPPTYPE_MESSAGE)
-                    {
-                        add(loc, "'" + field->name() + "' is not a message");
-                        return;
-                    }
-                    desc = field->message_type();
-                }
-                field = desc->FindFieldByName((*it)[1].str());
-                indexed = false;
-                if (!field)
-                {
-                    add(loc, desc->full_name() + " has no field '" + (*it)[1].str() + "'");
-                    return;
-                }
-            }
-            else
-            {
-                if (!field || !field->is_repeated() || indexed)
-                {
-                    add(loc,
-                        "index " + (*it)[0].str() + " applied to a field that is not repeated");
-                    return;
-                }
-                indexed = true;
-            }
-        }
+        const std::string problem = log::field_condition::check_field_path(path, desc);
+        if (!problem.empty())
+            add(loc, problem);
     }
 
     void check_publish(const std::string& loc, const protobuf::PubSubTestPublish& pub)
@@ -1243,6 +1118,16 @@ class PubSubTestRunner
     /// \brief Called regularly while running; returning true aborts the test with an error
     void set_cancel_check(std::function<bool()> cancelled) { cancelled_ = std::move(cancelled); }
 
+    /// \brief Callbacks as the test runs, for streaming its progress; each is optional
+    struct Progress
+    {
+        std::function<void(const protobuf::PubSubTestRequireAppReport&)> require_app_done;
+        /// \param index zero-based position of the run in the test
+        std::function<void(int index, const std::string& name)> run_started;
+        std::function<void(int index, const protobuf::PubSubTestRunReport&)> run_done;
+    };
+    void set_progress(Progress progress) { progress_ = std::move(progress); }
+
     protobuf::PubSubTestReport run()
     {
         protobuf::PubSubTestReport report;
@@ -1259,7 +1144,12 @@ class PubSubTestRunner
 
             bool ok = true;
             for (const auto& req : test_.require_app())
-                ok = run_require_app(req, *report.add_require_app()) && ok;
+            {
+                auto& req_report = *report.add_require_app();
+                ok = run_require_app(req, req_report) && ok;
+                if (progress_.require_app_done)
+                    progress_.require_app_done(req_report);
+            }
 
             if (!ok)
             {
@@ -1284,7 +1174,16 @@ class PubSubTestRunner
         return report;
     }
 
-    static std::string render_human(const protobuf::PubSubTestReport& report)
+    /// \brief SUMMARY leaves out require_app, the runs and the fixtures that ended as they started,
+    /// for a caller that already streamed them through Progress
+    enum class Render
+    {
+        ALL,
+        SUMMARY
+    };
+
+    static std::string render_human(const protobuf::PubSubTestReport& report,
+                                    Render what = Render::ALL)
     {
         std::stringstream ss;
         ss << std::fixed << std::setprecision(2);
@@ -1303,32 +1202,15 @@ class PubSubTestRunner
             ss << "  invalid: " << issue.location() << ": " << issue.message() << "\n";
 
         for (const auto& f : report.fixture())
-        {
-            ss << "  fixture [" << f.name() << "] ... " << result_name(f.result());
-            if (f.has_ready_time())
-                ss << " (ready after " << f.ready_time() << " s)";
-            if (f.has_reason())
-                ss << ", " << f.reason();
-            ss << "\n";
-            if (f.has_log_file())
-                ss << "      log: " << f.log_file() << "\n";
-            for (const auto& line : f.output_tail()) ss << "      | " << line << "\n";
-        }
+            if (what == Render::ALL || f.result() != protobuf::PASS || f.has_reason() ||
+                f.output_tail_size() > 0)
+                ss << render_fixture_human(f);
 
-        for (const auto& req : report.require_app())
+        if (what == Render::ALL)
         {
-            ss << "  require_app [" << req.endpoint() << "] ... " << result_name(req.result())
-               << " (" << req.elapsed() << " s" << (req.from_coroner() ? ", via goby_coroner" : "")
-               << ")";
-            if (!req.missing().empty())
-                ss << " missing: " << join(req.missing());
-            if (!req.unhealthy().empty())
-                ss << " unhealthy: " << join(req.unhealthy());
-            ss << "\n";
+            for (const auto& req : report.require_app()) ss << render_require_app_human(req);
+            for (int i = 0; i < report.run_size(); ++i) ss << render_run_human(report.run(i), i);
         }
-
-        for (int i = 0; i < report.run_size(); ++i)
-            render_run(ss, report.run(i), std::to_string(i + 1));
 
         // details only for passes that didn't pass
         for (const auto& p : report.pass())
@@ -1342,6 +1224,45 @@ class PubSubTestRunner
             std::getline(detail, line); // the pass's own heading, already written
             while (std::getline(detail, line)) ss << "    " << line << "\n";
         }
+        return ss.str();
+    }
+
+    static std::string render_fixture_human(const protobuf::PubSubTestFixtureReport& f)
+    {
+        std::stringstream ss;
+        ss << std::fixed << std::setprecision(2);
+        ss << "  fixture [" << f.name() << "] ... " << result_name(f.result());
+        if (f.has_ready_time())
+            ss << " (ready after " << f.ready_time() << " s)";
+        if (f.has_reason())
+            ss << ", " << f.reason();
+        ss << "\n";
+        if (f.has_log_file())
+            ss << "      log: " << f.log_file() << "\n";
+        for (const auto& line : f.output_tail()) ss << "      | " << line << "\n";
+        return ss.str();
+    }
+
+    static std::string render_require_app_human(const protobuf::PubSubTestRequireAppReport& req)
+    {
+        std::stringstream ss;
+        ss << std::fixed << std::setprecision(2);
+        ss << "  require_app [" << req.endpoint() << "] ... " << result_name(req.result()) << " ("
+           << req.elapsed() << " s" << (req.from_coroner() ? ", via goby_coroner" : "") << ")";
+        if (!req.missing().empty())
+            ss << " missing: " << join(req.missing());
+        if (!req.unhealthy().empty())
+            ss << " unhealthy: " << join(req.unhealthy());
+        ss << "\n";
+        return ss.str();
+    }
+
+    /// \param index zero-based, as Progress gives it; shown one-based
+    static std::string render_run_human(const protobuf::PubSubTestRunReport& run, int index)
+    {
+        std::stringstream ss;
+        ss << std::fixed << std::setprecision(2);
+        render_run(ss, run, std::to_string(index + 1));
         return ss.str();
     }
 
@@ -1535,36 +1456,65 @@ class PubSubTestRunner
             root.children.push_back(std::move(b));
         }
 
+        std::vector<bool> announced_start(root.children.size(), false);
+        std::vector<bool> announced_done(root.children.size(), false);
+        auto announce = [&]()
+        {
+            for (std::size_t i = 0; i < root.children.size(); ++i)
+            {
+                const auto& b = root.children[i];
+                if (b.started && !announced_start[i])
+                {
+                    announced_start[i] = true;
+                    if (progress_.run_started)
+                        progress_.run_started(i, b.name);
+                }
+                if (b.done && !announced_done[i])
+                {
+                    announced_done[i] = true;
+                    if (progress_.run_done)
+                    {
+                        protobuf::PubSubTestRunReport br;
+                        write_run_report(b, br);
+                        progress_.run_done(i, br);
+                    }
+                }
+            }
+        };
+
         start_node(root);
+        announce();
         while (!root.done)
         {
             tick_node(root);
+            announce();
             if (!root.done)
                 poll_all();
         }
 
-        for (const auto& b : root.children)
-        {
-            auto& br = *report.add_run();
-            br.set_name(b.name);
-            br.set_mode(b.mode);
-            br.set_result(b.result);
-            br.set_elapsed_with_units(b.elapsed * boost::units::si::seconds);
-            if (b.wait > 0)
-                br.set_wait_with_units(b.wait * boost::units::si::seconds);
-            write_leaf_report(b, *br.mutable_publish(), *br.mutable_expect());
-            for (const auto& st : b.children)
-            {
-                auto& sr = *br.add_step();
-                sr.set_name(st.name);
-                sr.set_result(st.result);
-                sr.set_elapsed_with_units(st.elapsed * boost::units::si::seconds);
-                if (st.wait > 0)
-                    sr.set_wait_with_units(st.wait * boost::units::si::seconds);
-                write_leaf_report(st, *sr.mutable_publish(), *sr.mutable_expect());
-            }
-        }
+        for (const auto& b : root.children) write_run_report(b, *report.add_run());
         report.set_result(root.result);
+    }
+
+    void write_run_report(const Node& b, protobuf::PubSubTestRunReport& br)
+    {
+        br.set_name(b.name);
+        br.set_mode(b.mode);
+        br.set_result(b.result);
+        br.set_elapsed_with_units(b.elapsed * boost::units::si::seconds);
+        if (b.wait > 0)
+            br.set_wait_with_units(b.wait * boost::units::si::seconds);
+        write_leaf_report(b, *br.mutable_publish(), *br.mutable_expect());
+        for (const auto& st : b.children)
+        {
+            auto& sr = *br.add_step();
+            sr.set_name(st.name);
+            sr.set_result(st.result);
+            sr.set_elapsed_with_units(st.elapsed * boost::units::si::seconds);
+            if (st.wait > 0)
+                sr.set_wait_with_units(st.wait * boost::units::si::seconds);
+            write_leaf_report(st, *sr.mutable_publish(), *sr.mutable_expect());
+        }
     }
 
     void
@@ -1929,6 +1879,7 @@ class PubSubTestRunner
     std::map<std::string, protobuf::HealthState> health_;
     bool coroner_seen_{false};
     std::function<bool()> cancelled_;
+    Progress progress_;
 };
 
 } // namespace tool

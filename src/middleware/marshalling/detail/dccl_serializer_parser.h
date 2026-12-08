@@ -161,6 +161,13 @@ struct DCCLSerializerParserHelperBase
         }
     }
 
+    /// \brief Whether a message with this DCCL id is loaded, so that it can be decoded
+    static bool loaded(unsigned dccl_id)
+    {
+        std::lock_guard<std::mutex> lock(dccl_mutex_);
+        return codec().loaded().count(dccl_id);
+    }
+
     static void load_metadata(const goby::middleware::protobuf::SerializerProtobufMetadata& meta);
     static goby::middleware::intervehicle::protobuf::DCCLForwardedData
     unpack(const std::string& bytes);

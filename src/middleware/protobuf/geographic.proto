@@ -1,25 +1,32 @@
 syntax = "proto2";
 
 import "dccl/option_extensions.proto";
+import "goby/protobuf/option_extensions.proto";
 
 package goby.middleware.protobuf;
 
 message LatLonPoint
 {
     option (dccl.msg).unit_system = "si";
-    required double lat = 1 [(dccl.field) = {units {
-                                 derived_dimensions: "plane_angle"
-                                 system: "angle::degree"
-                             }}];
-    required double lon = 2 [(dccl.field) = {units {
-                                 derived_dimensions: "plane_angle"
-                                 system: "angle::degree"
-                             }}];
+    required double lat = 1 [
+        (dccl.field).udunits = "degrees_north",
+        (goby.field).cf.standard_name = "latitude"
+    ];
+    required double lon = 2 [
+        (dccl.field).udunits = "degrees_east",
+        (goby.field).cf.standard_name = "longitude"
+    ];
 
-    optional double depth = 3
-        [default = 0, (dccl.field) = {units {derived_dimensions: "length"}}];
-    optional double altitude = 4
-        [(dccl.field).units.derived_dimensions = "length", default = nan];
+    optional double depth = 3 [
+        default = 0,
+        (dccl.field).udunits = "m",
+        (goby.field).cf.standard_name = "depth"
+    ];
+    optional double altitude = 4 [
+        default = nan,
+        (dccl.field).udunits = "m",
+        (goby.field).cf.standard_name = "height_above_sea_floor"
+    ];
 }
 
 // protobuf contents of $GPWPL message

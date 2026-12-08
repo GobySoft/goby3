@@ -152,6 +152,7 @@ class ModemDriverThread : public goby::middleware::Thread<
         const std::shared_ptr<const goby::middleware::protobuf::SerializerTransporterMessage>& msg);
     void _receive(const goby::acomms::protobuf::ModemTransmission& rx_msg);
     void _forward_subscription(intervehicle::protobuf::Subscription subscription);
+    void _request_subscription_metadata(const intervehicle::protobuf::Subscription& subscription);
     void _accept_subscription(const intervehicle::protobuf::Subscription& subscription);
     void _ack_value(intervehicle::protobuf::AckMessagePair& ack_pair,
                     const goby::time::SteadyClock::time_point now,

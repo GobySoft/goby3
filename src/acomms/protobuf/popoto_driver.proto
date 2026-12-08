@@ -62,12 +62,9 @@ enum TransmissionType
 }
 message RangingReply
 {
-    required double one_way_travel_time = 1
-        [(dccl.field).units.unit =
-             "si::second"];  // Popoto doesn't give this. This will be
-                             // calculated by the driver using TWTT
-    optional double two_way_travel_time = 2
-        [(dccl.field).units.unit = "si::second"];
+    // Popoto doesn't give this. This will be calculated by the driver using TWTT
+    required double one_way_travel_time = 1 [(dccl.field).udunits = "s"];
+    optional double two_way_travel_time = 2 [(dccl.field).udunits = "s"];
     optional double modem_range = 3;        // meters
     optional double modem_sound_speed = 4;  // m/s
 }

@@ -1,0 +1,10 @@
+# libabigail suppressions for scripts/abi_check.sh
+# (https://sourceware.org/libabigail/manual/libabigail-concepts.html#suppression-specifications)
+#
+# Each entry hides a change abidiff reports as incompatible. Add one only for a reviewed false
+# positive, with a comment saying why it is safe.
+
+# typeinfo for protobuf's own types, emitted into our libraries as weak copies when our code uses
+# typeid/dynamic_cast on them. Consumers resolve these from libprotobuf, so dropping a copy is safe.
+[suppress_variable]
+  symbol_name_regexp = ^_ZT[IS]P?K?N6google8protobuf

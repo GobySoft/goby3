@@ -1,0 +1,4 @@
+add_executable(goby_test_liaison_map_feature liaison_map_feature.cpp)
+target_include_directories(goby_test_liaison_map_feature PRIVATE ${goby_SRC_DIR}/apps/zeromq/liaison)
+target_link_libraries(goby_test_liaison_map_feature goby_liaison_core)
+add_test(goby_test_liaison_map_feature ${goby_BIN_DIR}/goby_test_liaison_map_feature)

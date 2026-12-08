@@ -1,0 +1,84 @@
+syntax = "proto2";
+import "goby/protobuf/option_extensions.proto";
+
+package goby.test.middleware.netcdf.protobuf;
+
+// Units are given in the test's configuration (cf_variable)
+
+enum Quality
+{
+    UNKNOWN = 0;
+    GOOD = 1;
+    SUSPECT = 2;
+}
+
+message Header
+{
+    optional double time = 1;
+    optional uint32 id = 2;
+}
+
+message Fix
+{
+    optional double lat = 1 [(goby.field).cf.standard_name = "latitude"];
+    optional double lon = 2 [(goby.field).cf.standard_name = "longitude"];
+}
+
+message Ping
+{
+    optional double range = 1;
+    repeated float bins = 2;
+    optional string label = 3;
+}
+
+message CTD
+{
+    option (goby.msg).cf = {
+        time_field: "header.time"
+        attribute { name: "platform" value: "auv1" }
+    };
+
+    optional Header header = 1;
+    optional Fix fix = 2;
+    required double depth = 3 [(goby.field).cf.standard_name = "depth"];
+    optional double temperature = 4 [(goby.field) = {
+        description: "Water temperature"
+        cf {
+            standard_name: "sea_water_temperature"
+            attribute { name: "comment" value: "uncalibrated" }
+        }
+    }];
+    optional Quality quality = 5 [default = GOOD];
+    optional bool valid = 6;
+    optional string name = 7 [default = "none"];
+    optional bytes raw = 8;
+    repeated int32 counts = 9;
+    repeated Ping ping = 10;
+    optional int64 big = 11 [default = -5];
+    optional uint64 ubig = 12;
+    optional float ratio = 13;
+    optional double secret = 14 [(goby.field).cf.omit = true];
+    // names that the writer uses itself
+    optional double log_time = 15;
+    optional int32 ping_index = 16;
+}
+
+// no time_field: the time logged is the coordinate
+message Plain
+{
+    required int32 n = 1;
+    optional double x = 2;
+}
+
+message Omitted
+{
+    option (goby.msg).cf.omit = true;
+    optional int32 n = 1;
+}
+
+message IntegerTime
+{
+    option (goby.msg).cf.time_field = "t";
+    optional uint64 t = 1;
+    optional int32 n = 2;
+}

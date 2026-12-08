@@ -5,6 +5,7 @@ add_subdirectory(middleware_regex)
 
 add_subdirectory(zeromq_and_intervehicle)
 add_subdirectory(intervehicle_driver_restart)
+add_subdirectory(intervehicle_portal_restart)
 add_subdirectory(zeromq_portal_without_interthread)
 add_subdirectory(zeromq_hold_subscription_sync)
 
@@ -14,3 +15,11 @@ add_subdirectory(multi_thread_app2)
 
 add_subdirectory(zeromq_intermodule_and_interprocess)
 add_subdirectory(poller_attach_test)
+
+if(enable_wt)
+  add_subdirectory(liaison_map_store)
+  add_subdirectory(liaison_map_source)
+  add_subdirectory(liaison_map_feature)
+  add_subdirectory(liaison_map_action)
+  add_subdirectory(liaison_map_view)
+endif()
